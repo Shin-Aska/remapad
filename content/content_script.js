@@ -66,7 +66,7 @@
   const messagingClient = CS.MessagingClient?.create(api);
   const controllerStyle = CS.ControllerStyle?.create(CONTROLLER_STYLE_PATTERNS);
   const currentHostname = location.hostname.replace(/^www\./, '');
-  const settingsStore = CS.SettingsStore?.create({ api, constants: CS.Constants, hostname: currentHostname });
+  const settingsStore = CS.SettingsStore?.create({ api, constants: CS.Constants, hostname: currentHostname, pageUrl: location.href });
   const sitePolicy = CS.SitePolicy?.create({ constants: CS.Constants, hostname: currentHostname });
   const domSimulator = CS.DomSimulator?.create({ utils: CS.Utils, constants: CS.Constants, messagingClient });
   const overlayStyles = CS.OverlayStyles.create();
@@ -246,7 +246,7 @@
     if (!settings.globalEnabled || settings.enabledSites[currentHostname] === false) return;
     if (!settingsStore.isMapped()) return;
     const status = await autoplayService.checkAutoplayPolicy();
-    if (status.mediaelement !== 'allowed' && !autoplayService.isWarningShown()) {
+    if (isSiteActive() && status.mediaelement !== 'allowed' && !autoplayService.isWarningShown()) {
       autoplayService.showAutoplayWarning(autoplayService.formatAutoplayWarning(status), overlayStyles.inject);
     }
   }
@@ -254,9 +254,13 @@
   // Storage changes from the options page / popup re-run init(). Existing
   // controllers retain their instances while callback-backed state refreshes.
   api.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local') {
-      init(true);
+    if (area !== 'local') return;
+    const exclusionChange = changes[RemapadSiteExclusions.STORAGE_KEY];
+    if (exclusionChange && RemapadSiteExclusions.isExcluded(location.href, exclusionChange.newValue)) {
+      deactivatePage();
+      return;
     }
+    init(true);
   });
 
   // ─── Polling & Gamepad processing ───────────────────────────────────────────
@@ -1675,6 +1679,7 @@
     cursorController?.remove();
     hudController?.remove();
     overlayStyles.remove();
+    document.getElementById('remapad-autoplay-warning')?.remove();
     if (stopPolling) stopGamepadPolling();
     controllerFocusedElement?.classList.remove('remapad-controller-focus');
     controllerFocusedElement = null;
@@ -1708,16 +1713,25 @@
   }
 
   function showRuntimeError(error) {
+    if (!isSiteActive()) return;
     let status = document.getElementById('remapad-runtime-status');
     if (!status) { status = document.createElement('div'); status.id = 'remapad-runtime-status'; status.setAttribute('role', 'status'); status.style.cssText = 'position:fixed;bottom:90px;left:20px;z-index:2147483647;background:#222;color:white;padding:12px;border-radius:8px'; document.documentElement.append(status); }
     status.textContent = error?.message || String(error);
     setTimeout(() => status.remove(), 6000);
   }
+  function deactivatePage() {
+    ++initGeneration;
+    siteMappingActive = false;
+    resetModeInput();
+    removeHUD(true);
+    document.getElementById('remapad-runtime-status')?.remove();
+  }
+
   document.addEventListener('remapad:runtime-error', event => showRuntimeError(event.detail));
   api.runtime.onMessage.addListener((message, _sender, respond) => {
     if (message?.type === 'GET_REMAPAD_STATUS') { respond({ active: isSiteActive() }); return false; }
     if (message?.type !== 'REMAPAD_RUNTIME_STATUS') return;
-    if (!message.active) { ++initGeneration; siteMappingActive = false; resetModeInput(); removeHUD(true); }
+    if (!message.active) deactivatePage();
     else init(true);
   });
   window.addEventListener('blur', () => { if (settings.navigationMode) resetModeInput(); });

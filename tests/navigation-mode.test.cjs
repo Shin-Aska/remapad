@@ -168,10 +168,11 @@ test('Browse rejects equal or nested shortcuts and cancels ambiguous holds', () 
 
 async function background(options = {}) {
   const data={websiteMappings:{'example.com':{9:'search'}},defaultMapping:{9:'toggle_hud'},navigationModeEnabled:false,...(options.data || {})};
-  const grants=new Set(['*://*/*','*://example.com/*']); const removed=[],listeners=[], notifications=[];
+  const registrations = [], storageEvents = [];
+  const grants=new Set(['*://*/*','*://example.com/*', 'https://example.com/*']); const removed=[],listeners=[], notifications=[];
   const event={addListener(){}};
   const permissionEvents = { added: null, removed: null, connect: null };
-  const api={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener:fn=>listeners.push(fn)},onConnect:{addListener:fn=>permissionEvents.connect=fn},onStartup:event,onInstalled:event},storage:{local:{get:async keys=>keys===null?{...data}:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,data[k]])),set:async value=>Object.assign(data,value)},onChanged:event},permissions:{getAll:async()=>({origins:[...grants]}),contains:async q=>q.origins?q.origins.every(p=>grants.has(p)):false,remove:async q=>{if(options.removeFails)return false;removed.push(...q.origins);q.origins.forEach(p=>grants.delete(p));if(options.chromeSubsetRemoval && q.origins.includes('*://*/*'))grants.delete('*://example.com/*');return true;},onAdded:{addListener:fn=>permissionEvents.added=fn},onRemoved:{addListener:fn=>permissionEvents.removed=fn}},scripting:{getRegisteredContentScripts:async()=>[],registerContentScripts:async()=>{},unregisterContentScripts:async()=>{}},tabs:{get:async id=>({id,url:options.ownerTabLive && id === 20?'chrome-extension://extension/options/options.html':options.sourceUrl || 'https://example.com/',active:true,windowId:1}),query:async()=>options.redactedTabs?[{id:7}]:[],sendMessage:async(id,message)=>notifications.push({id,message}),onRemoved:event}};
+  const api={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener:fn=>listeners.push(fn)},onConnect:{addListener:fn=>permissionEvents.connect=fn},onStartup:event,onInstalled:event},storage:{local:{get:async keys=>keys===null?{...data}:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,data[k]])),set:async value=>Object.assign(data,value)},onChanged:{addListener:fn=>storageEvents.push(fn)}},permissions:{getAll:async()=>({origins:[...grants]}),contains:async q=>q.origins?q.origins.every(p=>grants.has(p)):false,remove:async q=>{if(options.removeFails)return false;removed.push(...q.origins);q.origins.forEach(p=>grants.delete(p));if(options.chromeSubsetRemoval && q.origins.includes('*://*/*'))grants.delete('*://example.com/*');return true;},onAdded:{addListener:fn=>permissionEvents.added=fn},onRemoved:{addListener:fn=>permissionEvents.removed=fn}},scripting:{getRegisteredContentScripts:async()=>[],registerContentScripts:async scripts=>registrations.push(scripts),unregisterContentScripts:async()=>{}},tabs:{get:async id=>({id,url:options.ownerTabLive && id === 20?'chrome-extension://extension/options/options.html':options.sourceUrl || 'https://example.com/',active:true,windowId:1}),query:async()=>options.redactedTabs?[{id:7}]:[],sendMessage:async(id,message)=>notifications.push({id,message}),onRemoved:event}};
   const popupWindows = [];
   const closedTabs = [];
   const activatedTabs = [];
@@ -197,7 +198,7 @@ async function background(options = {}) {
       popupWindows.push(request);
     }
   };
-  const context=vm.createContext({chrome:api,console,URL,fetch});vm.runInContext(helper,context);vm.runInContext(fs.readFileSync(path.join(root,'background/service_worker.js'),'utf8'),context);
+  const context=vm.createContext({chrome:api,console,URL,fetch});vm.runInContext(helper,context);vm.runInContext(fs.readFileSync(path.join(root,'shared/site-exclusions.js'),'utf8'),context);vm.runInContext(fs.readFileSync(path.join(root,'background/service_worker.js'),'utf8'),context);
   await vm.runInContext('contentScriptSyncQueue',context);
   const request=(message,senderOverride)=>new Promise((resolve,reject)=>{ let handled=false;for(const fn of listeners) if(fn(message,senderOverride || {id:'extension',url:api.runtime.getURL('options/options.html')},resolve)) handled=true;if(!handled)reject(Error('No handler')); });
   const flush = async () => { await Promise.resolve(); await vm.runInContext('navigationWriteQueue', context); await vm.runInContext('contentScriptSyncQueue', context); };
@@ -208,7 +209,7 @@ async function background(options = {}) {
     close.start = () => receive({type:'REQUEST_STARTED',token});
     return close;
   };
-  return {data,grants,removed,request,notifications,permissionEvents,flush,connect,popupWindows,closedTabs,activatedTabs,createdTabs};
+  return {data,grants,removed,request,notifications,permissionEvents,flush,connect,popupWindows,closedTabs,activatedTabs,createdTabs,registrations,storageEvents};
 }
 test('enable seeds independently and off removes only newly acquired broad grant',async()=>{
   const b=await background();const standard=JSON.stringify(b.data.websiteMappings);
@@ -828,4 +829,74 @@ test('Browse removes its own tab after a destination opens and stays open on fai
   searchAllowed = true;
   await vm.runInContext("navigate({ search: 'query' })", context);
   assert.deepEqual(calls, [['create', 'about:blank'], ['remove', 21]]);
+});
+
+
+test('whole-site exclusion syntax preserves precise hosts and protocols', () => {
+  const context = vm.createContext({ URL });
+  vm.runInContext(fs.readFileSync(path.join(root, 'shared/site-exclusions.js'), 'utf8'), context);
+  const { normalize, isExcluded, rules } = context.RemapadSiteExclusions;
+  const exact = 'https://www.lazada.com.ph/*';
+  assert.equal(normalize('  HTTPS://WWW.LAZADA.COM.PH/  '), exact);
+  assert.equal(normalize('lazada.com.ph'), '*://lazada.com.ph/*');
+  assert.equal(isExcluded('https://www.lazada.com.ph/login?from=home', [exact]), true);
+  assert.equal(isExcluded('http://www.lazada.com.ph/', [exact]), false);
+  assert.equal(isExcluded('https://lazada.com.ph/', [exact]), false);
+  assert.equal(isExcluded('https://a.b.lazada.com.ph/', ['*.lazada.com.ph']), true);
+  assert.equal(isExcluded('https://lazada.com.ph/', ['*.lazada.com.ph']), true);
+  assert.equal(isExcluded('https://notlazada.com.ph/', ['*.lazada.com.ph']), false);
+  assert.equal(rules([exact, exact, 'unknown://host']).length, 1);
+  for (const invalid of ['*://*/*', 'https://example.com/login/*', 'https://example.com:80/*', 'https://user@host/*', 'ftp://example.com/*', 'https://a..b/*']) {
+    assert.equal(normalize(invalid), null);
+  }
+});
+
+for (const navigationModeEnabled of [false, true]) {
+  test('site exclusion overrides registration and broker status in mode ' + navigationModeEnabled, async () => {
+    const tab = { id: 1, active: true, url: 'https://example.com/checkout', windowId: 1 };
+    const sender = { id: 'extension', frameId: 0, tab, url: tab.url };
+    const b = await background({ data: { navigationModeEnabled }, tabs: [tab] });
+    await b.flush();
+    assert.equal((await b.request({ type: 'GET_NAVIGATION_STATUS' }, sender)).active, true);
+    const originalMapping = JSON.stringify(b.data.websiteMappings);
+
+    const rule = 'https://example.com/*';
+    b.data.siteExclusions = [rule];
+    for (const onChanged of b.storageEvents) onChanged({ siteExclusions: { newValue: [rule] } }, 'local');
+    await b.flush();
+    const status = await b.request({ type: 'GET_NAVIGATION_STATUS' }, sender);
+    assert.equal(status.active, false);
+    assert.equal(status.navigationMode, false);
+    assert.equal(b.registrations.at(-1).length, 2);
+    assert.ok(b.registrations.at(-1).every(script => script.excludeMatches.includes(rule)));
+    assert.equal(b.notifications.at(-1).message.active, false);
+    assert.equal(JSON.stringify(b.data.websiteMappings), originalMapping);
+    assert.equal(b.removed.length, 0);
+
+    b.data.siteExclusions = [];
+    for (const onChanged of b.storageEvents) onChanged({ siteExclusions: { newValue: [] } }, 'local');
+    await b.flush();
+    assert.equal((await b.request({ type: 'GET_NAVIGATION_STATUS' }, sender)).active, true);
+    assert.ok(b.registrations.at(-1).every(script => !script.excludeMatches.includes(rule)));
+    assert.equal(b.notifications.at(-1).message.active, true);
+  });
+}
+
+test('an explicitly excluded site cannot use mapped fallback while the broker is offline', async () => {
+  const context = vm.createContext({ URL, structuredClone });
+  for (const file of ['shared/site-exclusions.js', 'content/modules/settings-store.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
+  }
+  let offeredStatus = false;
+  const settings = context.RemapadCS.SettingsStore.create({
+    hostname: 'example.com', pageUrl: 'https://www.example.com/sign-in',
+    constants: { DEFAULT_PROFILE: {}, DEFAULT_NAV_SETTINGS: {}, WEBSITE_MAPPINGS_DEFAULT: {}, SITE_COLLECTIONS_DEFAULT: {} },
+    api: {
+      storage: { local: { get: async () => ({ websiteMappings: { 'example.com': {} }, siteExclusions: ['https://www.example.com/*'] }) } },
+      runtime: { sendMessage: async () => { offeredStatus = true; throw new Error('Worker unavailable'); } }
+    }
+  });
+  assert.equal((await settings.load()).isMapped, false);
+  assert.equal(settings.isMapped(), false);
+  assert.equal(offeredStatus, false);
 });

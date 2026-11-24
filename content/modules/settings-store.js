@@ -9,7 +9,7 @@
 (function (global) {
   'use strict';
 
-  function create({ api, constants, hostname }) {
+  function create({ api, constants, hostname, pageUrl }) {
     const {
       DEFAULT_NAV_SETTINGS,
       DEFAULT_PROFILE,
@@ -69,8 +69,9 @@
     }
 
     async function load() {
+      const exclusions = globalThis.RemapadSiteExclusions;
       const data = await api.storage.local.get([
-        'navigationModeWebsiteMappings', 'navigationModeDefaultMapping', 'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'siteCollections', 'navSettings', 'muteActivation', 'notificationSound', 'notificationVolume', 'keyboardEnabled', 'keyboardTriggerMode', 'keyboardTriggerSelectors', 'keyboardLayout', 'keyboardAutoDetect', 'siteKeyboardLayouts', 'siteKeyboardTriggerModes', 'siteKeyboardTriggerSelectors', 'customKeyboardLayouts'
+        'siteExclusions', 'navigationModeWebsiteMappings', 'navigationModeDefaultMapping', 'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'siteCollections', 'navSettings', 'muteActivation', 'notificationSound', 'notificationVolume', 'keyboardEnabled', 'keyboardTriggerMode', 'keyboardTriggerSelectors', 'keyboardLayout', 'keyboardAutoDetect', 'siteKeyboardLayouts', 'siteKeyboardTriggerModes', 'siteKeyboardTriggerSelectors', 'customKeyboardLayouts'
       ]);
 
       if (data.notificationSound && typeof data.notificationSound === 'string') settings.notificationSound = data.notificationSound;
@@ -130,6 +131,14 @@
       // Ensure every button has a value: stored profiles may omit buttons or
       // come from the legacy `profiles` object, so overlay defaults on top.
       activeProfile = { ...DEFAULT_PROFILE, ...activeProfile };
+
+      // The worker is authoritative, but never fall back to a local mapping
+      // if the page is explicitly excluded and the worker is unavailable.
+      if (exclusions?.isExcluded(pageUrl, data.siteExclusions)) {
+        settings.navigationMode = false;
+        siteMappingActive = false;
+        return { isMapped: false };
+      }
 
       let status = { active: isMapped, navigationMode: false };
       try { status = await api.runtime.sendMessage({ type: 'GET_NAVIGATION_STATUS' }); } catch (_) {}

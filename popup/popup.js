@@ -74,6 +74,8 @@ function createGlobeIcon(size) {
 // ─── State ────────────────────────────────────────────────────────────────────
 
 let currentHostname = '';
+let currentUrl = '';
+let siteExcluded = false;
 let currentTabId = null;
 let legacyProfiles = {};
 let navigationMappings = {};
@@ -114,7 +116,8 @@ async function init() {
     const [tab] = await api.tabs.query({ active: true, currentWindow: true });
     if (tab && tab.url && tab.url.startsWith('http')) {
       currentTabId = Number.isInteger(tab.id) ? tab.id : null;
-      currentHostname = new URL(tab.url).hostname.replace(/^www\./, '');
+      currentUrl = tab.url;
+      currentHostname = new URL(currentUrl).hostname.replace(/^www\./, '');
       siteDomainEl.textContent = currentHostname;
     } else {
       currentTabId = null;
@@ -130,6 +133,7 @@ async function init() {
       'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'navigationModeWebsiteMappings'
     ]);
 
+    siteExcluded = RemapadSiteExclusions.isExcluded(currentUrl, data[RemapadSiteExclusions.STORAGE_KEY]);
     navigationMappings = data.navigationModeWebsiteMappings || {};
     if (data.iconStyle) settings.iconStyle = data.iconStyle;
     if (data.websiteMappings && Object.keys(data.websiteMappings).length > 0) {
@@ -204,7 +208,9 @@ function renderAutoplayStatus(status) {
 }
 
 function updateActiveIndicators() {
-  const siteActive = currentHostname && settings.enabledSites[currentHostname] !== false;
+  siteToggle.disabled = !currentHostname || siteExcluded;
+  if (currentHostname) siteToggle.checked = !siteExcluded && settings.enabledSites[currentHostname] !== false;
+  const siteActive = currentHostname && !siteExcluded && settings.enabledSites[currentHostname] !== false;
   const totalActive = settings.globalEnabled && siteActive && workerActive === true;
 
   if (totalActive) {
@@ -216,7 +222,15 @@ function updateActiveIndicators() {
   }
 
   // Update Mapping Status Badge
+  if (siteExcluded) {
+    mappingStatusBadge.textContent = 'Excluded in settings';
+    mappingStatusBadge.style.background = '';
+    mappingStatusBadge.style.color = '';
+    customizeSiteBtn.disabled = true;
+    return;
+  }
   if (currentHostname) {
+    customizeSiteBtn.disabled = false;
     const usesNavigation = navigationModeStatus?.enabled;
     const navigationSet = usesNavigation && navigationMappings[currentHostname];
     const hasCustom = !!navigationSet || settings.websiteMappings[currentHostname] !== undefined;
@@ -258,7 +272,7 @@ globalToggle.addEventListener('change', async () => {
 });
 
 siteToggle.addEventListener('change', async () => {
-  if (!currentHostname) return;
+  if (!currentHostname || siteExcluded) return;
   settings.enabledSites[currentHostname] = siteToggle.checked;
   await api.storage.local.set({ enabledSites: settings.enabledSites });
   updateActiveIndicators();
@@ -445,7 +459,7 @@ async function refreshNavigationStatus() {
   try {
     const [mode, stored] = await Promise.all([
       api.runtime.sendMessage({type: 'NAVIGATION_MODE_STATUS'}),
-      api.storage.local.get(['globalEnabled', 'enabledSites', 'navigationModeWebsiteMappings'])
+      api.storage.local.get(['globalEnabled', 'enabledSites', 'navigationModeWebsiteMappings', RemapadSiteExclusions.STORAGE_KEY])
     ]);
     let ready = null;
     if (currentTabId) {
@@ -457,11 +471,14 @@ async function refreshNavigationStatus() {
     navigationMappings = stored.navigationModeWebsiteMappings || {};
     settings.globalEnabled = stored.globalEnabled !== false;
     settings.enabledSites = stored.enabledSites || {};
+    siteExcluded = RemapadSiteExclusions.isExcluded(currentUrl, stored[RemapadSiteExclusions.STORAGE_KEY]);
     globalToggle.checked = settings.globalEnabled;
     if (currentHostname) siteToggle.checked = settings.enabledSites[currentHostname] !== false;
     workerActive = ready?.active === true;
     updateActiveIndicators();
-    if (!mode?.success || !mode.requestedEnabled) {
+    if (siteExcluded) {
+      label.textContent = 'Excluded in Settings → Miscellaneous Options.';
+    } else if (!mode?.success || !mode.requestedEnabled) {
       label.textContent = 'Browse URLs and search with your controller.';
     } else if (!mode.enabled || !mode.hasBroad) {
       label.textContent = 'Navigation Mode needs website access. Open Settings to finish setup.';

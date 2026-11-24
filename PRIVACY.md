@@ -46,6 +46,8 @@ scoring, or any purpose unrelated to its visible controller features.
 
 Navigation Mode can request access to all websites to run controller controls
 across ordinary web pages. The global and per-site switches still apply.
+Excluded-site rules are local settings that prevent Remapad from running page
+controls on matching sites; they do not revoke browser permissions.
 Browse with Remapad processes suggestions in memory. It does not store or export
 history queries or suggestion results. A temporary browser-session association
 links Browse to its original tab; this is not browsing history storage.
