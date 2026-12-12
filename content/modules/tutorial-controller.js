@@ -27,12 +27,18 @@
     { value: 'pop', label: 'Bubble Pop' }
   ];
 
+  function hasSeenTutorial(version, legacyVersions) {
+    return version >= TUTORIAL_VERSION ||
+      Object.values(legacyVersions || {}).some(value => value >= TUTORIAL_VERSION);
+  }
+
   function create({ api, hostname, constants, utils, overlayStyles, callbacks }) {
     const { GLYPHS, ACTION_LABELS } = constants;
     let tutorialElement = null;
     let activeStep = 0;
     let restoreFocusElement = null;
     let showCheckPromise = null;
+    let progressRevision = 0;
     let closePromise = null;
     let showUsageChoice = false;
     let openingSetup = false;
@@ -131,8 +137,8 @@
         },
         {
           eyebrow: 'Activation notification',
-          title: '“Remapad extension activated”',
-          body: 'The activation sound confirms that Remapad is running on a mapped website. You can customize it later under Miscellaneous Options → Play probe sound on activation, or choose a sound—or no notification—right now.',
+          title: 'Choose an optional activation sound',
+          body: 'Sound is off by default. Choose a chime to hear when Remapad loads on an active site. You can change it later under Miscellaneous Options → Play probe sound on activation.',
           visualClass: 'remapad-tutorial-visual--activation',
           activation: true
         },
@@ -250,11 +256,6 @@
         appendLabeledValue(flow, 'span', 'kbd', getGlyph(0), 'Confirm');
         visual.appendChild(flow);
       } else {
-        const settings = callbacks.getSettings();
-        const selected = getActivationChoice();
-        const volume = typeof settings.notificationVolume === 'number'
-          ? Math.max(0, Math.min(100, settings.notificationVolume))
-          : 50;
         const activation = document.createElement('div');
         activation.className = 'remapad-tutorial-activation';
         const soundLabel = document.createElement('label');
@@ -268,7 +269,6 @@
           item.textContent = option.label;
           select.appendChild(item);
         });
-        select.value = selected;
         soundLabel.append(soundText, select);
 
         const row = document.createElement('div');
@@ -276,20 +276,17 @@
         const preview = document.createElement('button');
         preview.type = 'button';
         preview.dataset.remapadActivationPreview = '';
-        preview.disabled = selected === '__muted__';
         preview.textContent = '▶ Preview';
         const volumeLabel = document.createElement('label');
         const volumeText = document.createElement('span');
         volumeText.append(document.createTextNode('Volume '));
         const output = document.createElement('output');
         output.dataset.remapadActivationVolumeOutput = '';
-        output.textContent = `${volume}%`;
         volumeText.appendChild(output);
         const slider = document.createElement('input');
         slider.type = 'range';
         slider.min = '0';
         slider.max = '100';
-        slider.value = String(volume);
         slider.dataset.remapadActivationVolume = '';
         volumeLabel.append(volumeText, slider);
         row.append(preview, volumeLabel);
@@ -299,11 +296,9 @@
         status.dataset.remapadActivationStatus = '';
         status.setAttribute('role', 'status');
         status.setAttribute('aria-live', 'polite');
-        status.textContent = selected === '__muted__'
-          ? 'Activation notification is muted.'
-          : 'This choice applies to every mapped website.';
         activation.append(soundLabel, row, status);
         visual.appendChild(activation);
+        syncActivationControls();
       }
     }
 
@@ -391,6 +386,35 @@
       if (status) status.textContent = message;
     }
 
+    function syncActivationControls() {
+      const select = tutorialElement?.querySelector('[data-remapad-activation-sound]');
+      if (!select) return;
+      const settings = callbacks.getSettings();
+      select.value = getActivationChoice();
+      tutorialElement.querySelector('[data-remapad-activation-preview]').disabled = settings.muteActivation;
+      tutorialElement.querySelector('[data-remapad-activation-volume]').value = settings.notificationVolume;
+      tutorialElement.querySelector('[data-remapad-activation-volume-output]').textContent = settings.notificationVolume + '%';
+      setActivationStatus(settings.muteActivation
+        ? 'Activation notification is muted.'
+        : 'This choice applies to every mapped website.');
+    }
+
+    function onStorageChanged(changes) {
+      if (hasSeenTutorial(changes[STORAGE_KEY]?.newValue, changes[LEGACY_STORAGE_KEY]?.newValue)) {
+        // A different tab may finish while our progress read is still pending.
+        ++progressRevision;
+        close({ remember: false });
+      }
+      if (changes.muteActivation || changes.notificationSound || changes.notificationVolume) {
+        const settings = callbacks.getSettings();
+        for (const key of ['muteActivation', 'notificationSound', 'notificationVolume']) {
+          if (changes[key]) settings[key] = changes[key].newValue;
+        }
+        Object.assign(settings, utils.notificationSettings(settings));
+        syncActivationControls();
+      }
+    }
+
     async function saveActivationSettings(choice, volume) {
       const currentSettings = callbacks.getSettings();
       const patch = {};
@@ -401,28 +425,27 @@
       if (volume !== undefined) {
         patch.notificationVolume = Math.max(0, Math.min(100, volume));
       }
-      Object.assign(currentSettings, patch);
       try {
         await api.storage.local.set(patch);
-        setActivationStatus(patch.muteActivation
+        setActivationStatus((patch.muteActivation ?? currentSettings.muteActivation)
           ? 'No notification selected. Activation sound is now muted.'
           : 'Activation notification saved globally.');
       } catch (error) {
         console.warn('[Remapad CS] Unable to save activation notification:', error);
+        syncActivationControls();
         setActivationStatus('Could not save that choice. Try again in Settings.');
       }
     }
 
     function previewActivationSound() {
-      const settings = callbacks.getSettings();
-      if (settings.muteActivation) {
+      const choice = tutorialElement.querySelector('[data-remapad-activation-sound]').value;
+      if (choice === '__muted__') {
         setActivationStatus('Choose a sound before previewing.');
         return;
       }
       setActivationStatus('Playing preview…');
-      utils.playNotificationSound(settings.notificationSound || 'access_point', {
-        volume: (typeof settings.notificationVolume === 'number' ? settings.notificationVolume : 50) / 100
-      }).then(() => {
+      const volume = Number(tutorialElement.querySelector('[data-remapad-activation-volume]').value);
+      utils.playNotificationSound(choice, { volume: volume / 100 }).then(() => {
         setActivationStatus('Preview played. This choice applies globally.');
       }).catch(error => {
         console.warn('[Remapad CS] Unable to preview activation notification:', error);
@@ -456,6 +479,7 @@
         });
       } catch (error) {
         console.warn('[Remapad CS] Unable to save tutorial progress:', error);
+        callbacks.showRuntimeError('Could not save tutorial progress. The tutorial may appear again.');
       }
     }
 
@@ -628,15 +652,12 @@
 
     async function showIfNeeded() {
       if (tutorialElement || showCheckPromise || !callbacks.isSiteActive()) return;
+      const revision = progressRevision;
       showCheckPromise = (async () => {
         try {
           const data = await api.storage.local.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
-          const legacyVersions = data[LEGACY_STORAGE_KEY] && typeof data[LEGACY_STORAGE_KEY] === 'object'
-            ? data[LEGACY_STORAGE_KEY]
-            : {};
-          const seenOnLegacySite = Object.values(legacyVersions)
-            .some(version => version === TUTORIAL_VERSION);
-          if (!callbacks.isSiteActive() || data[STORAGE_KEY] === TUTORIAL_VERSION || seenOnLegacySite) return;
+          if (revision !== progressRevision || !callbacks.isSiteActive() ||
+              hasSeenTutorial(data[STORAGE_KEY], data[LEGACY_STORAGE_KEY])) return;
 
           overlayStyles.inject();
           restoreFocusElement = document.activeElement;
@@ -666,6 +687,7 @@
 
     return {
       showIfNeeded,
+      onStorageChanged,
       handleButtonPress,
       isVisible,
       close

@@ -34,8 +34,7 @@
       siteKeyboardTriggerModes: {},
       siteKeyboardTriggerSelectors: {},
       customKeyboardLayouts: {},
-      notificationSound: 'access_point',
-      notificationVolume: 50
+      ...global.RemapadCS.Utils.notificationSettings()
     };
 
     let activeProfile = { ...DEFAULT_PROFILE };
@@ -74,8 +73,7 @@
         'siteExclusions', 'navigationModeWebsiteMappings', 'navigationModeDefaultMapping', 'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'siteCollections', 'navSettings', 'muteActivation', 'notificationSound', 'notificationVolume', 'keyboardEnabled', 'keyboardTriggerMode', 'keyboardTriggerSelectors', 'keyboardLayout', 'keyboardAutoDetect', 'siteKeyboardLayouts', 'siteKeyboardTriggerModes', 'siteKeyboardTriggerSelectors', 'customKeyboardLayouts'
       ]);
 
-      if (data.notificationSound && typeof data.notificationSound === 'string') settings.notificationSound = data.notificationSound;
-      if (data.notificationVolume !== undefined && typeof data.notificationVolume === 'number') settings.notificationVolume = data.notificationVolume;
+      Object.assign(settings, global.RemapadCS.Utils.notificationSettings(data));
       if (data.keyboardEnabled !== undefined) settings.keyboardEnabled = data.keyboardEnabled;
       if (data.keyboardTriggerMode && typeof data.keyboardTriggerMode === 'string') settings.keyboardTriggerMode = data.keyboardTriggerMode;
       if (data.keyboardTriggerSelectors && Array.isArray(data.keyboardTriggerSelectors)) settings.keyboardTriggerSelectors = data.keyboardTriggerSelectors;
@@ -89,7 +87,6 @@
       if (data.iconStyle) settings.iconStyle = data.iconStyle;
       if (data.enabledSites) settings.enabledSites = data.enabledSites;
       if (data.globalEnabled !== undefined) settings.globalEnabled = data.globalEnabled;
-      if (data.muteActivation !== undefined) settings.muteActivation = data.muteActivation;
       if (data.siteCollections && typeof data.siteCollections === 'object') {
         settings.siteCollections = data.siteCollections;
       }

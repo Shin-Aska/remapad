@@ -105,9 +105,25 @@ injection on later page loads. Saved mappings, the global switch, and browser
 permissions stay unchanged. After removing a rule, refresh any tab that was
 opened while excluded so it can load Remapad.
 
+## Activation sound and alerts
+
+The activation chime is off by default. To enable it, choose a sound in the
+website tutorial or turn on **Settings → Miscellaneous Options → Play probe
+sound on activation**. The switch, preset and volume apply to every active site
+in this browser profile. Muting keeps your preset and volume. Use **Preview**
+in Settings to try a sound while muted.
+
+The website tutorial and Settings tour each remember when you finish or skip
+them. You can restart either under **Miscellaneous Options → Tutorial**.
+An autoplay warning describes a browser playback restriction. Dismiss it with
+**×**, or wait seven seconds. A new page can show its own warning.
+
+See [notification testing and alert behavior](docs/notification-preferences.md)
+for the upgrade and multi-tab checks.
+
 ## Browser Navigation Mode
 
-After choosing the activation sound in the website tutorial, choose **Control
+After the optional sound step in the website tutorial, choose **Control
 mapped websites** or **Navigate the browser**. Browser setup opens the website
 access prompt and turns on Navigation Mode once access is allowed. An optional
 **Allow history suggestions** button adds recently visited sites to Browse with

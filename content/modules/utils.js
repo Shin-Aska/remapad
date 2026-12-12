@@ -334,6 +334,17 @@
     }
   });
 
+  // Options and injected pages share the same defaults, including when a key
+  // is removed. Only an explicit unmute enables an audible activation.
+  function notificationSettings(data = {}) {
+    return {
+      muteActivation: data.muteActivation !== false,
+      notificationSound: typeof data.notificationSound === 'string' && Object.hasOwn(SOUND_PRESETS, data.notificationSound)
+        ? data.notificationSound : 'access_point',
+      notificationVolume: Number.isFinite(data.notificationVolume) ? clamp(data.notificationVolume, 0, 100) : 50
+    };
+  }
+
   /**
    * Generates a tiny in-memory PCM WAV data URL for audio/video probes alongside
    * native autoplay policy queries or for UI sound feedback.
@@ -391,7 +402,7 @@
     writeString(36, 'data');
     view.setUint32(40, numSamples * 2, true);
 
-    const ampMult = (muted ? 0.0001 : 1.0) * volumeMult;
+    const ampMult = muted ? 0 : volumeMult;
     const notes = preset.notes || SOUND_PRESETS.probe.notes;
 
     let offset = 44;
@@ -530,6 +541,7 @@
     primaryEdgeDistance,
     orthogonalEdgeDistance,
     anchorDistance,
+    notificationSettings,
     createWavProbeDataUrl,
     getNotificationAudioSources,
     playNotificationSound,
