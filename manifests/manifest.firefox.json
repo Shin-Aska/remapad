@@ -35,6 +35,7 @@
   "background": {
     "scripts": [
       "shared/navigation-mode.js",
+      "shared/site-exclusions.js",
       "background/service_worker.js"
     ]
   },

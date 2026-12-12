@@ -937,6 +937,23 @@
 
               <section id="navigation-mode-controls" class="card nav-section-card"></section>
 
+              <section class="card nav-section-card" aria-labelledby="site-exclusions-title">
+                <h3 id="site-exclusions-title" class="nav-section-title">Excluded Sites</h3>
+                <p id="site-exclusions-help" class="nav-hint">Remapad stays off on matching pages in both Mapped Sites and Navigation Mode. Your saved mappings and browser permissions stay unchanged.</p>
+                <form id="site-exclusions-form">
+                  <label for="site-exclusion-input">Hostname or whole-site URL pattern</label>
+                  <div class="site-exclusion-controls">
+                    <input id="site-exclusion-input" class="input" type="text" placeholder="https://www.example.com/*" aria-describedby="site-exclusions-help" spellcheck="false" autocomplete="off">
+                    <button id="site-exclusion-save" class="btn-secondary" type="submit">Add</button>
+                    <button id="site-exclusion-cancel" class="btn-secondary" type="button" hidden>Cancel</button>
+                  </div>
+                </form>
+                <p class="nav-hint">Use <code>example.com</code> for just that host on HTTP and HTTPS, or <code>*.example.com</code> to include subdomains. Rules match whole sites, not individual pages. If a tab was opened while excluded, refresh it after removing the rule.</p>
+                <p id="site-exclusions-empty" class="nav-hint">No excluded sites.</p>
+                <ul id="site-exclusions-list" class="site-exclusions-list"></ul>
+                <p id="site-exclusions-status" class="nav-hint" role="status"></p>
+              </section>
+
               <!-- Master switch -->
               <section class="card nav-section-card" data-options-tutorial="virtual-keyboard">
                 <div class="nav-section-header">
@@ -1250,6 +1267,8 @@
 <script src="modules/options-tutorial.js"></script>
 <script src="modules/report-issues.js"></script>
 <script src="modules/gamepad.js"></script>
+<script src="../shared/site-exclusions.js"></script>
+<script src="modules/site-exclusions.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

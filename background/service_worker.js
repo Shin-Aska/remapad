@@ -5,9 +5,10 @@
 
 'use strict';
 
-if (typeof importScripts === 'function') importScripts('../shared/navigation-mode.js');
+if (typeof importScripts === 'function') importScripts('../shared/navigation-mode.js', '../shared/site-exclusions.js');
 
 const api = typeof chrome !== 'undefined' ? chrome : browser;
+const { STORAGE_KEY: EXCLUSIONS_KEY, rules: exclusionRules, isExcluded: isSiteExcluded } = RemapadSiteExclusions;
 const { OPTIONS_MAPPING_KEY } = RemapadNavigationMode;
 const OPTIONS_PAGE = 'options/options.html';
 const BROWSE_PAGE = 'browse/browse.html';
@@ -22,6 +23,7 @@ const REMAPAD_CONTROLLER_FILES = Object.freeze([
   'shared/safe-dom.js',
   'shared/keyboard.js',
   'shared/navigation-mode.js',
+  'shared/site-exclusions.js',
   'content/modules/constants.js',
   'content/modules/utils.js',
   'content/modules/messaging-client.js',
@@ -95,7 +97,7 @@ async function syncMappedContentScripts() {
     return;
   }
 
-  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled']);
+  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled', EXCLUSIONS_KEY]);
   const websiteMappings = data.websiteMappings === undefined
     ? DEFAULT_WEBSITE_MAPPINGS
     : data.websiteMappings;
@@ -106,7 +108,8 @@ async function syncMappedContentScripts() {
   );
   const broad = data.navigationModeEnabled === true && await api.permissions.contains({ origins: [RemapadNavigationMode.BROAD_ORIGIN] });
   const matches = broad && data.globalEnabled !== false ? [RemapadNavigationMode.BROAD_ORIGIN] : await filterGrantedMatchPatterns(requestedMatches);
-  const excludeMatches = broad ? Object.keys(data.enabledSites || {}).filter(host => data.enabledSites[host] === false && normalizeMappedHostname(host)).flatMap(getSiteOriginPatterns) : [];
+  const disabledMatches = broad ? Object.keys(data.enabledSites || {}).filter(host => data.enabledSites[host] === false && normalizeMappedHostname(host)).flatMap(getSiteOriginPatterns) : [];
+  const excludeMatches = [...new Set([...disabledMatches, ...exclusionRules(data[EXCLUSIONS_KEY])])];
   const ids = Object.values(REMAPAD_SCRIPT_IDS);
 
   const registered = await api.scripting.getRegisteredContentScripts({ ids });
@@ -222,8 +225,8 @@ async function isActiveMappedTabSender(sender) {
   }
   if (!hostname) return false;
 
-  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled']);
-  if (data.globalEnabled === false || data.enabledSites?.[hostname] === false) return false;
+  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled', EXCLUSIONS_KEY]);
+  if (data.globalEnabled === false || data.enabledSites?.[hostname] === false || isSiteExcluded(actualUrl, data[EXCLUSIONS_KEY])) return false;
   const websiteMappings = data.websiteMappings === undefined
     ? DEFAULT_WEBSITE_MAPPINGS
     : data.websiteMappings;
@@ -262,10 +265,10 @@ async function activateMappedSiteTab(hostnameValue, tabId) {
     return { success: false, reloaded: false, error: 'The source tab does not match the mapped site.' };
   }
 
-  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled']);
+  const data = await api.storage.local.get(['websiteMappings', 'enabledSites', 'globalEnabled', 'navigationModeEnabled', EXCLUSIONS_KEY]);
   const mapped = Object.keys(data.websiteMappings || {})
     .some(key => normalizeMappedHostname(key) === hostname);
-  if (!mapped || data.globalEnabled === false || data.enabledSites?.[hostname] === false) {
+  if (!mapped || data.globalEnabled === false || data.enabledSites?.[hostname] === false || isSiteExcluded(tab.url, data[EXCLUSIONS_KEY])) {
     return { success: false, reloaded: false, error: 'The site mapping is not active.' };
   }
 
@@ -293,7 +296,7 @@ api.runtime.onStartup.addListener(() => {
 
 api.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (!changes.websiteMappings && !changes.enabledSites && !changes.globalEnabled && !changes.navigationModeEnabled) return;
+  if (!changes.websiteMappings && !changes.enabledSites && !changes.globalEnabled && !changes.navigationModeEnabled && !changes[EXCLUSIONS_KEY]) return;
   queueMappedContentScriptSync().catch(error => {
     console.error('[Remapad BG] Unable to update mapped content scripts:', error);
   });

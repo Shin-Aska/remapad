@@ -74,6 +74,8 @@ function createGlobeIcon(size) {
 // ─── State ────────────────────────────────────────────────────────────────────
 
 let currentHostname = '';
+let currentUrl = '';
+let siteExcluded = false;
 let currentTabId = null;
 let legacyProfiles = {};
 let navigationMappings = {};
@@ -105,6 +107,7 @@ const statusTextEl       = document.getElementById('status-text');
 const openOptionsBtn     = document.getElementById('open-options-btn');
 const activeIndicator    = document.getElementById('global-active-indicator');
 const activeTabCard      = document.getElementById('active-tab-card');
+const navigationLabel    = document.getElementById('navigation-status');
 
 // ─── Load Settings & Active Tab ────────────────────────────────────────────────
 
@@ -114,7 +117,8 @@ async function init() {
     const [tab] = await api.tabs.query({ active: true, currentWindow: true });
     if (tab && tab.url && tab.url.startsWith('http')) {
       currentTabId = Number.isInteger(tab.id) ? tab.id : null;
-      currentHostname = new URL(tab.url).hostname.replace(/^www\./, '');
+      currentUrl = tab.url;
+      currentHostname = new URL(currentUrl).hostname.replace(/^www\./, '');
       siteDomainEl.textContent = currentHostname;
     } else {
       currentTabId = null;
@@ -127,9 +131,10 @@ async function init() {
 
     // 2. Load storage settings
     const data = await api.storage.local.get([
-      'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'navigationModeWebsiteMappings'
+      'iconStyle', 'websiteMappings', 'defaultMapping', 'profiles', 'enabledSites', 'globalEnabled', 'navigationModeWebsiteMappings', RemapadSiteExclusions.STORAGE_KEY
     ]);
 
+    siteExcluded = RemapadSiteExclusions.isExcluded(currentUrl, data[RemapadSiteExclusions.STORAGE_KEY]);
     navigationMappings = data.navigationModeWebsiteMappings || {};
     if (data.iconStyle) settings.iconStyle = data.iconStyle;
     if (data.websiteMappings && Object.keys(data.websiteMappings).length > 0) {
@@ -204,7 +209,9 @@ function renderAutoplayStatus(status) {
 }
 
 function updateActiveIndicators() {
-  const siteActive = currentHostname && settings.enabledSites[currentHostname] !== false;
+  siteToggle.disabled = !currentHostname || siteExcluded;
+  if (currentHostname) siteToggle.checked = !siteExcluded && settings.enabledSites[currentHostname] !== false;
+  const siteActive = currentHostname && !siteExcluded && settings.enabledSites[currentHostname] !== false;
   const totalActive = settings.globalEnabled && siteActive && workerActive === true;
 
   if (totalActive) {
@@ -216,7 +223,16 @@ function updateActiveIndicators() {
   }
 
   // Update Mapping Status Badge
+  if (siteExcluded) {
+    mappingStatusBadge.textContent = 'Excluded in settings';
+    mappingStatusBadge.style.background = '';
+    mappingStatusBadge.style.color = '';
+    customizeSiteBtn.disabled = true;
+    navigationLabel.textContent = 'Excluded in Settings → Miscellaneous Options.';
+    return;
+  }
   if (currentHostname) {
+    customizeSiteBtn.disabled = false;
     const usesNavigation = navigationModeStatus?.enabled;
     const navigationSet = usesNavigation && navigationMappings[currentHostname];
     const hasCustom = !!navigationSet || settings.websiteMappings[currentHostname] !== undefined;
@@ -258,14 +274,14 @@ globalToggle.addEventListener('change', async () => {
 });
 
 siteToggle.addEventListener('change', async () => {
-  if (!currentHostname) return;
+  if (!currentHostname || siteExcluded) return;
   settings.enabledSites[currentHostname] = siteToggle.checked;
   await api.storage.local.set({ enabledSites: settings.enabledSites });
   updateActiveIndicators();
 });
 
 customizeSiteBtn.addEventListener('click', async () => {
-  if (!currentHostname) return;
+  if (!currentHostname || siteExcluded) return;
 
   customizeSiteBtn.disabled = true;
   try {
@@ -441,24 +457,33 @@ document.getElementById('browse-btn').addEventListener('click', async () => {
 });
 async function refreshNavigationStatus() {
   const generation = ++statusRevision;
-  const label = document.getElementById('navigation-status');
+  const label = navigationLabel;
   try {
-    const [mode, stored] = await Promise.all([
-      api.runtime.sendMessage({type: 'NAVIGATION_MODE_STATUS'}),
-      api.storage.local.get(['globalEnabled', 'enabledSites', 'navigationModeWebsiteMappings'])
+    const stored = await api.storage.local.get([
+      'globalEnabled', 'enabledSites', 'navigationModeWebsiteMappings', RemapadSiteExclusions.STORAGE_KEY
     ]);
+    if (generation !== statusRevision) return;
+
+    const wasExcluded = siteExcluded;
+    navigationMappings = stored.navigationModeWebsiteMappings || {};
+    settings.globalEnabled = stored.globalEnabled !== false;
+    settings.enabledSites = stored.enabledSites || {};
+    siteExcluded = RemapadSiteExclusions.isExcluded(currentUrl, stored[RemapadSiteExclusions.STORAGE_KEY]);
+    globalToggle.checked = settings.globalEnabled;
+    if (siteExcluded || wasExcluded) workerActive = false;
+    updateActiveIndicators();
+    if (siteExcluded) return;
+    if (wasExcluded) label.textContent = 'Checking site controls…';
+
+    const mode = await api.runtime.sendMessage({type: 'NAVIGATION_MODE_STATUS'});
     let ready = null;
     if (currentTabId) {
       try { ready = await api.tabs.sendMessage(currentTabId, {type: 'GET_REMAPAD_STATUS'}); }
       catch (_) { /* The page may need refresh or be restricted. */ }
     }
     if (generation !== statusRevision) return;
+
     navigationModeStatus = mode?.success ? mode : null;
-    navigationMappings = stored.navigationModeWebsiteMappings || {};
-    settings.globalEnabled = stored.globalEnabled !== false;
-    settings.enabledSites = stored.enabledSites || {};
-    globalToggle.checked = settings.globalEnabled;
-    if (currentHostname) siteToggle.checked = settings.enabledSites[currentHostname] !== false;
     workerActive = ready?.active === true;
     updateActiveIndicators();
     if (!mode?.success || !mode.requestedEnabled) {
@@ -480,7 +505,7 @@ async function refreshNavigationStatus() {
     if (generation !== statusRevision) return;
     workerActive = false;
     updateActiveIndicators();
-    label.textContent = 'Browse URLs and search with your controller.';
+    if (!siteExcluded) label.textContent = 'Browse URLs and search with your controller.';
   }
 }
 api.storage.onChanged.addListener((_changes, area) => {

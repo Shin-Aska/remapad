@@ -92,6 +92,19 @@ Suggestions and history queries stay in memory and are not saved or exported.
 Navigation Mode requests broad website access when enabled; global and per-site
 switches continue to control whether Remapad runs. See [PRIVACY.md](PRIVACY.md).
 
+## Excluded sites
+
+In **Settings → Miscellaneous Options → Excluded Sites**, add, edit, or remove
+whole-site rules. For example, `https://www.example.com/*` covers that exact host
+on HTTPS, `example.com` covers the exact host on HTTP and HTTPS, and
+`*.example.com` also covers its subdomains. Rules do not match individual paths.
+
+An exclusion overrides both Mapped Sites and Navigation Mode. It turns off
+site controls on matching tabs that are already running Remapad and prevents
+injection on later page loads. Saved mappings, the global switch, and browser
+permissions stay unchanged. After removing a rule, refresh any tab that was
+opened while excluded so it can load Remapad.
+
 ## Browser Navigation Mode
 
 After choosing the activation sound in the website tutorial, choose **Control
