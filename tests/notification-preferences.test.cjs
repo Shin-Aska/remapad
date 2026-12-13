@@ -56,6 +56,8 @@ test('quick on/off saves both edits and other Settings tabs follow the stored ch
   assert.deepEqual(writes, [{ muteActivation: false }, { muteActivation: true }]);
   assert.equal(data.muteActivation, true);
   assert.equal(second.muteActivationToggle.checked, false);
+  assert.equal(second.notificationSoundSelect.value, '__muted__');
+  assert.equal(data.notificationSound, 'coin');
 
   await api.storage.local.set({ muteActivation: false, notificationSound: 'pop', notificationVolume: 0 });
   await flush();
@@ -64,6 +66,19 @@ test('quick on/off saves both edits and other Settings tabs follow the stored ch
     assert.equal(dom.notificationSoundSelect.value, 'pop');
     assert.equal(dom.notificationVolumeVal.textContent, '0%');
   }
+
+  first.notificationSoundSelect.value = '__muted__';
+  first.notificationSoundSelect.dispatchEvent(new Event('change'));
+  await flush();
+  assert.deepEqual(writes.at(-1), { muteActivation: true });
+  assert.equal(second.notificationSoundSelect.value, '__muted__');
+  assert.equal(second.muteActivationToggle.checked, false);
+  assert.equal(second.testSoundBtn.disabled, true);
+  second.muteActivationToggle.checked = true;
+  second.muteActivationToggle.dispatchEvent(new Event('change'));
+  await flush();
+  assert.equal(first.notificationSoundSelect.value, 'pop');
+  assert.equal(first.notificationVolumeVal.textContent, '0%');
 });
 
 test('muted edits stay quiet, explicit Preview works, and rejected writes restore the saved value', async () => {
@@ -85,8 +100,13 @@ test('muted edits stay quiet, explicit Preview works, and rejected writes restor
   const dom = controls();
   await context.RemapadOptions.NotificationSettings.bind({ api, dom, showToast: message => messages.push(message) });
   assert.equal(dom.muteActivationToggle.checked, false);
+  assert.equal(dom.notificationSoundSelect.value, '__muted__');
+  assert.equal(dom.testSoundBtn.disabled, true);
+  dom.testSoundBtn.dispatchEvent(new Event('click'));
+  assert.deepEqual(previews, []);
   dom.notificationSoundSelect.value = 'chime';
   dom.notificationSoundSelect.dispatchEvent(new Event('change'));
+  assert.equal(dom.testSoundBtn.disabled, false);
   dom.notificationVolumeSlider.value = '27';
   dom.notificationVolumeSlider.dispatchEvent(new Event('change'));
   assert.deepEqual(data, { notificationSound: 'chime', notificationVolume: 27 });

@@ -4,11 +4,19 @@
 
   function bind({ api, dom, showToast }) {
     const { notificationSettings, playNotificationSound } = global.RemapadCS.Utils;
-    const keys = Object.keys(notificationSettings());
+    const defaults = notificationSettings();
+    const keys = Object.keys(defaults);
     const toggle = dom.muteActivationToggle;
     const preset = dom.notificationSoundSelect;
     const volume = dom.notificationVolumeSlider;
     let readVersion = 0;
+    let sound = defaults.notificationSound;
+    let previewOnly = false;
+
+    function showPreset() {
+      preset.value = toggle.checked || previewOnly ? sound : '__muted__';
+      dom.testSoundBtn.disabled = preset.value === '__muted__';
+    }
 
     function showVolume() {
       dom.notificationVolumeVal.textContent = volume.value + '%';
@@ -21,7 +29,10 @@
         if (version !== readVersion) return;
         const settings = notificationSettings(data);
         toggle.checked = !settings.muteActivation;
-        preset.value = settings.notificationSound;
+        // Keep a muted user's preview selection through its own storage update.
+        if (toggle.checked || data.notificationSound !== sound) previewOnly = false;
+        sound = settings.notificationSound;
+        showPreset();
         volume.value = settings.notificationVolume;
         showVolume();
       } catch (error) {
@@ -42,13 +53,28 @@
     }
 
     function preview() {
+      if (preset.value === '__muted__') return;
       playNotificationSound(preset.value, { volume: Number(volume.value) / 100 })
         .catch(() => showToast('Could not play the sound preview.'));
     }
 
-    toggle.addEventListener('change', () => save({ muteActivation: !toggle.checked }));
+    function onToggle() {
+      previewOnly = false;
+      showPreset();
+      save({ muteActivation: !toggle.checked });
+    }
+
+    toggle.addEventListener('change', onToggle);
     preset.addEventListener('change', () => {
-      save({ notificationSound: preset.value });
+      if (preset.value === '__muted__') {
+        toggle.checked = false;
+        onToggle();
+        return;
+      }
+      sound = preset.value;
+      previewOnly = !toggle.checked;
+      showPreset();
+      save({ notificationSound: sound });
       if (toggle.checked) preview();
     });
     volume.addEventListener('input', showVolume);

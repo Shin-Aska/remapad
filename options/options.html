@@ -1045,13 +1045,14 @@
                     <span class="switch-track"></span>
                   </label>
                 </div>
-                <p class="nav-hint">Play a chime when Remapad loads on an active site. Sound is off by default. You can preview a sound while muted. Autoplay warnings appear separately.</p>
+                <p class="nav-hint">Sound is off by default. Choose a preset and click Preview to try it while muted. Turn on the switch to play it when Remapad loads on an active site. Autoplay warnings appear separately.</p>
                 <div class="nav-control-group" style="margin-top: 14px; display: flex; gap: 16px; align-items: flex-start;">
                   <div class="nav-control" style="flex: 1;">
                     <label class="nav-field-label" for="notification-sound-select">Sound Preset</label>
                     <div style="display: flex; gap: 8px; align-items: center;">
                       <select id="notification-sound-select" class="nav-select" style="flex: 1;">
-                        <option value="access_point">Access Point (Default)</option>
+                        <option value="__muted__">No notification (Muted)</option>
+                        <option value="access_point">Access Point</option>
                         <option value="protocol">Protocol Notification</option>
                         <option value="probe">Probe Triad</option>
                         <option value="chime">Sparkling Chime</option>
@@ -1061,7 +1062,7 @@
                         <option value="alert">Warning Alert</option>
                         <option value="pop">Bubble Pop</option>
                       </select>
-                      <button type="button" id="test-sound-btn" class="btn btn-secondary" title="Play selected sound preset" style="display: flex; align-items: center; gap: 6px; padding: 6px 14px;">
+                      <button type="button" id="test-sound-btn" class="btn btn-secondary" disabled title="Play selected sound preset" style="display: flex; align-items: center; gap: 6px; padding: 6px 14px;">
                         <span>▶</span> <span>Preview</span>
                       </button>
                     </div>

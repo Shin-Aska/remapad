@@ -1615,6 +1615,11 @@ body {
   border-color: var(--primary);
 }
 
+#test-sound-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .nav-select-sm {
   padding: 5px 8px;
   font-size: 12px;
