@@ -5,12 +5,14 @@ const vm = require('node:vm');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const helper = fs.readFileSync(path.join(root, 'shared/navigation-mode.js'), 'utf8');
+const collections = fs.readFileSync(path.join(root, 'shared/site-collections.js'), 'utf8');
 function schema() { const context = vm.createContext({}); vm.runInContext(helper, context); return context.RemapadNavigationMode; }
 const buttons = (...ids) => Array.from({ length: 16 }, (_, id) => ids.includes(id));
 
 test('content constants load when window and the isolated script global are separate', () => {
   const context = vm.createContext({ window: {} });
   vm.runInContext(helper, context);
+  vm.runInContext(collections, context);
   const constants = fs.readFileSync(path.join(root, 'content/modules/constants.js'), 'utf8');
   vm.runInContext(constants, context);
   assert.equal(context.window.RemapadCS.Constants.CONTROLLER_STYLE_PATTERNS, context.RemapadNavigationMode.CONTROLLER_STYLE_PATTERNS);
@@ -587,6 +589,7 @@ test('Passthrough hands the pad to the page, polls only shortcuts, and waits for
     RemapadNavigationMode: schema()
   });
   context.window = context;
+  vm.runInContext(collections, context);
   for (const name of ['constants', 'utils', 'settings-store', 'controller-style', 'messaging-client']) {
     vm.runInContext(script('modules/' + name + '.js'), context);
   }
@@ -754,6 +757,7 @@ test('SettingsStore applies the authoritative broker profile and profile set aft
   const oldSet = n.createProfileSet({0:'old'}), currentSet = n.createProfileSet({0:'new'});
   currentSet.profiles[0].name = 'Latest';
   const context = vm.createContext({ structuredClone, RemapadNavigationMode:n });
+  vm.runInContext(collections, context);
   vm.runInContext(fs.readFileSync(path.join(root,'content/modules/utils.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'content/modules/settings-store.js'),'utf8'),context);
   const store = context.RemapadCS.SettingsStore.create({ hostname:'example.com',constants:{ DEFAULT_PROFILE:{0:'click'}, DEFAULT_NAV_SETTINGS:{},WEBSITE_MAPPINGS_DEFAULT:{},SITE_COLLECTIONS_DEFAULT:{} },api:{ storage:{local:{get:async()=>({navigationModeWebsiteMappings:{'example.com':oldSet}})}},runtime:{sendMessage:async message=>message.type==='GET_NAVIGATION_STATUS'?{active:true,navigationMode:true}:{success:true,profileId:1,profile:currentSet.profiles[0],profileSet:currentSet}} } });
@@ -1092,7 +1096,7 @@ for (const navigationModeEnabled of [false, true]) {
 
 test('an explicitly excluded site cannot use mapped fallback while the broker is offline', async () => {
   const context = vm.createContext({ URL, structuredClone });
-  for (const file of ['shared/site-exclusions.js', 'content/modules/utils.js', 'content/modules/settings-store.js']) {
+  for (const file of ['shared/site-exclusions.js', 'shared/site-collections.js', 'content/modules/utils.js', 'content/modules/settings-store.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
   }
   let offeredStatus = false;

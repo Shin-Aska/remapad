@@ -16,6 +16,7 @@
       right: { element: null, target: null, x: 0, y: 0, visible: false, pinnedUntil: 0 }
     };
     let cursorStyleElement = null;
+    let suspended = false;
 
     function initCursor(stickId) {
       const cursor = cursors[stickId];
@@ -83,6 +84,7 @@
     }
 
     function show(stickId) {
+      suspended = false;
       initCursor(stickId);
       const cursor = cursors[stickId];
       cursor.element?.classList.add('visible');
@@ -107,7 +109,15 @@
       clearTarget(stickId);
     }
 
+    // A stationary cursor must not intercept Select after moving to a card.
+    function suspendForNavigation() {
+      suspended = true;
+      hide('left', true);
+      hide('right', true);
+    }
+
     function remove() {
+      suspended = false;
       hide('left', true);
       hide('right', true);
       cursors.left.element?.remove();
@@ -169,6 +179,7 @@
       const deadzone = stickConfig?.deadzone ?? DEADZONE;
       const speed = stickConfig?.cursorSpeed ?? CURSOR_SPEED_PX_PER_SEC;
       const magnitude = Math.hypot(axisX, axisY);
+      if (suspended && magnitude <= deadzone) return;
 
       show(stickId);
       const cursor = cursors[stickId];
@@ -281,7 +292,7 @@
       cursors.right.y = clamp(cursors.right.y, 0, global.innerHeight);
     }
 
-    return { update, hide, remove, pointAt, hasActiveTarget, click, getElements, handleResize };
+    return { update, hide, suspendForNavigation, remove, pointAt, hasActiveTarget, click, getElements, handleResize };
   }
 
   global.RemapadCS = global.RemapadCS || {};

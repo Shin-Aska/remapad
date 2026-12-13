@@ -10,7 +10,7 @@
   'use strict';
 
   function create({ constants, hostname }) {
-    const { SITE_SEARCH_CONFIGS } = constants;
+    const { SITE_SEARCH_CONFIGS, SITE_COLLECTIONS_DEFAULT } = constants;
 
     function getCollectionConfig(settings) {
       return settings.siteCollections?.[hostname] || null;
@@ -19,9 +19,12 @@
     function safeQueryVisible(selector) {
       if (!selector || typeof selector !== 'string') return null;
       try {
-        return Array.from(document.querySelectorAll(selector)).find(element => (
-          element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'
-        )) || null;
+        return Array.from(document.querySelectorAll(selector)).find(element => {
+          if (!element.getClientRects().length || getComputedStyle(element).visibility === 'hidden') return false;
+          // Collapsed mobile menus can keep a laid-out search field off the side of the page.
+          const rect = element.getBoundingClientRect();
+          return rect.right > 0 && rect.left < global.innerWidth;
+        }) || null;
       } catch (error) {
         console.warn('[Remapad CS] Invalid search selector:', selector, error);
         return null;
@@ -48,11 +51,12 @@
     }
 
     function getSearchConfig(settings) {
-      const custom = settings.siteCollections?.[hostname] || {};
+      const custom = getCollectionConfig(settings);
+      const preset = custom && SITE_COLLECTIONS_DEFAULT?.[hostname];
       const builtIn = SITE_SEARCH_CONFIGS[hostname] || {};
       return {
-        triggerSelector: custom.searchTriggerSelector || builtIn.triggerSelector || '',
-        inputSelector: custom.searchInputSelector || builtIn.inputSelector || ''
+        triggerSelector: custom?.searchTriggerSelector || preset?.searchTriggerSelector || builtIn.triggerSelector || '',
+        inputSelector: custom?.searchInputSelector || preset?.searchInputSelector || builtIn.inputSelector || ''
       };
     }
 

@@ -24,6 +24,7 @@ const REMAPAD_CONTROLLER_FILES = Object.freeze([
   'shared/keyboard.js',
   'shared/navigation-mode.js',
   'shared/site-exclusions.js',
+  'shared/site-collections.js',
   'content/modules/constants.js',
   'content/modules/utils.js',
   'content/modules/messaging-client.js',

@@ -13,8 +13,7 @@
     const {
       DEFAULT_NAV_SETTINGS,
       DEFAULT_PROFILE,
-      WEBSITE_MAPPINGS_DEFAULT,
-      SITE_COLLECTIONS_DEFAULT
+      WEBSITE_MAPPINGS_DEFAULT
     } = constants;
 
     let settings = {
@@ -23,7 +22,7 @@
       defaultMapping: { ...DEFAULT_PROFILE },
       enabledSites: {},
       globalEnabled: true,
-      siteCollections: { ...SITE_COLLECTIONS_DEFAULT },
+      siteCollections: globalThis.RemapadSiteCollections.resolve(),
       navSettings: structuredClone(DEFAULT_NAV_SETTINGS),
       keyboardEnabled: true,
       keyboardTriggerMode: 'both',
@@ -87,9 +86,7 @@
       if (data.iconStyle) settings.iconStyle = data.iconStyle;
       if (data.enabledSites) settings.enabledSites = data.enabledSites;
       if (data.globalEnabled !== undefined) settings.globalEnabled = data.globalEnabled;
-      if (data.siteCollections && typeof data.siteCollections === 'object') {
-        settings.siteCollections = data.siteCollections;
-      }
+      settings.siteCollections = globalThis.RemapadSiteCollections.resolve(data.siteCollections);
       if (data.navSettings && typeof data.navSettings === 'object') {
         settings.navSettings = mergeNavSettings(data.navSettings);
       }

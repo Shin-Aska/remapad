@@ -25,20 +25,7 @@
       defaultMapping: { ...DEFAULT_PROFILE },
       enabledSites: {},
       globalEnabled: true,
-      siteCollections: {
-        'netflix.com': {
-          containerSelector: '.lolomoRow',
-          itemSelector: '.title-card-container',
-          searchTriggerSelector: '.searchTab, [data-uia="search-tab"]',
-          searchInputSelector: 'input[type="search"], input[data-uia*="search" i]'
-        },
-        'primevideo.com': {
-          containerSelector: '[data-testid="grid-lockup"], ._1h3rtFr, .wv_A6',
-          itemSelector: '[data-testid="card"], ._1t8qyG2, .P2TLe',
-          searchTriggerSelector: 'button[aria-label*="search" i], [data-testid*="search" i][role="button"]',
-          searchInputSelector: '[data-testid="search-field"] input, .nav-search-field input, input[type="search"]'
-        }
-      },
+      siteCollections: globalThis.RemapadSiteCollections.resolve(),
       navSettings: structuredClone(DEFAULT_NAV_SETTINGS),
       keyboardEnabled: true,
       keyboardLayout: 'qwerty',
@@ -110,18 +97,7 @@
         if (data.siteKeyboardTriggerModes && typeof data.siteKeyboardTriggerModes === 'object') settings.siteKeyboardTriggerModes = data.siteKeyboardTriggerModes;
         if (data.siteKeyboardTriggerSelectors && typeof data.siteKeyboardTriggerSelectors === 'object') settings.siteKeyboardTriggerSelectors = data.siteKeyboardTriggerSelectors;
         if (data.customKeyboardLayouts) settings.customKeyboardLayouts = data.customKeyboardLayouts;
-        if (data.siteCollections && typeof data.siteCollections === 'object') {
-          const builtInCollections = settings.siteCollections;
-          settings.siteCollections = Object.fromEntries(
-            Object.entries(data.siteCollections).map(([site, config]) => [
-              site,
-              {
-                ...(builtInCollections[site] || {}),
-                ...(config && typeof config === 'object' ? config : {})
-              }
-            ])
-          );
-        }
+        settings.siteCollections = globalThis.RemapadSiteCollections.resolve(data.siteCollections);
         if (data.navSettings && typeof data.navSettings === 'object') settings.navSettings = mergeNavSettings(data.navSettings);
 
         if (data.profiles && Object.keys(data.profiles).length > 0) {
@@ -201,6 +177,9 @@
           customKeyboardLayouts: settings.customKeyboardLayouts
         };
         const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => !savedSnapshot || JSON.stringify(value) !== JSON.stringify(savedSnapshot[key])));
+        if (changes.siteCollections) {
+          changes.siteCollections = globalThis.RemapadSiteCollections.serialize(changes.siteCollections);
+        }
         if (Object.keys(changes).length) await api.storage.local.set(changes);
         savedSnapshot = structuredClone(settings);
         unsavedChanges = false;

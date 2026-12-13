@@ -146,20 +146,6 @@
   ]);
 
   const SITE_SEARCH_CONFIGS = {
-    'youtube.com': {
-      inputSelector: '#search-input input, input#search'
-    },
-    'netflix.com': {
-      triggerSelector: '.searchTab, [data-uia="search-tab"]',
-      inputSelector: 'input[type="search"], input[data-uia*="search" i]'
-    },
-    'primevideo.com': {
-      triggerSelector: 'button[aria-label*="search" i], [data-testid*="search" i][role="button"]',
-      inputSelector: '[data-testid="search-field"] input, .nav-search-field input, input[type="search"]'
-    },
-    'twitch.tv': {
-      inputSelector: '[data-a-target="search-input"]'
-    },
     'disneyplus.com': {
       triggerSelector: '[data-testid="search-icon"], button[aria-label*="search" i]',
       inputSelector: 'input[type="search"], [role="searchbox"]'
@@ -202,21 +188,6 @@
     'primevideo.com': { ...DEFAULT_PROFILE }
   };
 
-  const SITE_COLLECTIONS_DEFAULT = {
-    'netflix.com': {
-      containerSelector: '.lolomoRow',
-      itemSelector: '.title-card-container',
-      searchTriggerSelector: '.searchTab, [data-uia="search-tab"]',
-      searchInputSelector: 'input[type="search"], input[data-uia*="search" i]'
-    },
-    'primevideo.com': {
-      containerSelector: '[data-testid="grid-lockup"], ._1h3rtFr, .wv_A6',
-      itemSelector: '[data-testid="card"], ._1t8qyG2, .P2TLe',
-      searchTriggerSelector: 'button[aria-label*="search" i], [data-testid*="search" i][role="button"]',
-      searchInputSelector: '[data-testid="search-field"] input, .nav-search-field input, input[type="search"]'
-    }
-  };
-
   // Firefox's isolated script global is separate from window.
   const { CONTROLLER_STYLE_PATTERNS, CONTROLLER_GLYPHS: GLYPHS } = globalThis.RemapadNavigationMode;
 
@@ -256,7 +227,7 @@
     SITE_SEARCH_CONFIGS,
     FULLSCREEN_CONTROL_SELECTOR,
     WEBSITE_MAPPINGS_DEFAULT,
-    SITE_COLLECTIONS_DEFAULT,
+    SITE_COLLECTIONS_DEFAULT: globalThis.RemapadSiteCollections.defaults,
     CONTROLLER_STYLE_PATTERNS
   };
 

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function load(files, globals = {}) {
   const context = vm.createContext({ structuredClone, btoa, ...globals });
   context.window = context;
-  for (const file of ['content/modules/utils.js', ...files]) {
+  for (const file of ['content/modules/utils.js', 'shared/site-collections.js', ...files]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
   }
   return context;

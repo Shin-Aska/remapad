@@ -21,12 +21,12 @@
       isVisibleElement
     } = utils;
 
-    // Private collection navigation state. `activeCollectionIndex` and
-    // `activeItemIndex` are indices into the live DOM query; reset clears the
-    // outline class and the collection HUD.
+    // Keep the selected element across reflows and lazy insertions. Row numbers
+    // and columns are computed from the current layout on each navigation press.
     let activeCollectionIndex = -1;
     let activeItemIndex = -1;
     let activeCollectionEl = null;
+    let activeItemEl = null;
     let preferredInlineX = null;
     let cnavHudElement = null;
     let cnavHudTimeout = null;
@@ -35,30 +35,57 @@
       return sitePolicy.getCollectionConfig(callbacks.getSettings());
     }
 
-    function getCollectionContainers() {
-      const config = getCollectionConfig();
+    function getCollectionContainers(config = getCollectionConfig()) {
       if (!config?.containerSelector) return [];
-      try {
-        // Ignore Remapad overlays and validate the selector so a bad config
-        // cannot break navigation elsewhere on the page.
-        return Array.from(document.querySelectorAll(config.containerSelector)).filter(
-          el => !el.closest('.remapad-hud-container, .remapad-quick-map, .remapad-tutorial') && isVisibleElement(el)
-        );
-      } catch (e) {
-        console.warn('[Remapad CS] Invalid containerSelector:', config.containerSelector, e);
-        return [];
-      }
+      return Array.from(document.querySelectorAll(config.containerSelector)).filter(
+        el => !el.closest('.remapad-hud-container, .remapad-quick-map, .remapad-tutorial') && isVisibleElement(el)
+      );
     }
 
-    function getCollectionItems(containerEl) {
-      const config = getCollectionConfig();
-      if (!config?.itemSelector || !containerEl) return [];
+    function getCollectionItems(container, config = getCollectionConfig()) {
+      if (!config?.itemSelector || !container) return [];
+      return Array.from(container.querySelectorAll(config.itemSelector)).filter(isVisibleElement);
+    }
+
+    // A shelf is already a row. A responsive grid (or a vertical results list)
+    // needs to be split where adjacent cards cease to overlap vertically.
+    function getCollectionRows(config = getCollectionConfig()) {
+      if (!config?.containerSelector || !config.itemSelector) return [];
+      const threshold = callbacks.getSettings().navSettings.collectionGrid.rowOverlapThreshold ?? 0.5;
+      const rows = [];
+      const seen = new Set();
+      for (const container of getCollectionContainers(config)) {
+        const items = getCollectionItems(container, config).filter(item => {
+          if (seen.has(item)) return false;
+          seen.add(item);
+          return true;
+        });
+        if (!items.length) continue;
+        if (!config.groupByRow) {
+          rows.push({ container, items });
+          continue;
+        }
+        let first;
+        for (const item of items) {
+          const rect = item.getBoundingClientRect();
+          const overlap = first && Math.min(first.bottom, rect.bottom) - Math.max(first.top, rect.top);
+          if (!first || overlap <= 0 || overlap < Math.min(first.height, rect.height) * threshold) {
+            rows.push({ container: null, items: [] });
+            first = rect;
+          }
+          rows[rows.length - 1].items.push(item);
+        }
+      }
+      return rows;
+    }
+
+    function navigationRows() {
+      const { strategy } = callbacks.getSettings().navSettings;
+      if (strategy !== 'auto' && strategy !== 'collection') return [];
       try {
-        return Array.from(containerEl.querySelectorAll(config.itemSelector)).filter(
-          el => isVisibleElement(el)
-        );
-      } catch (e) {
-        console.warn('[Remapad CS] Invalid itemSelector:', config.itemSelector, e);
+        return getCollectionRows();
+      } catch (error) {
+        console.warn('[Remapad CS] Invalid collection selectors:', error);
         return [];
       }
     }
@@ -70,25 +97,33 @@
       activeCollectionEl?.classList.add('remapad-active-collection');
     }
 
-    function findClosestCollectionIndex(containers) {
+    function findClosestCollectionIndex(rows) {
       const viewportMid = global.innerHeight / 2;
       let closestIdx = 0;
       let closestDist = Infinity;
-      containers.forEach((c, i) => {
-        const rect = c.getBoundingClientRect();
+      for (const [index, row] of rows.entries()) {
+        const rect = (row.container || row.items[0]).getBoundingClientRect();
+        // Start at the first visible result on lists and grids.
+        if (!row.container && rect.top >= 0 && rect.top < global.innerHeight) return index;
         const dist = Math.abs(rect.top + rect.height / 2 - viewportMid);
-        if (dist < closestDist) { closestDist = dist; closestIdx = i; }
-      });
+        if (dist < closestDist) { closestDist = dist; closestIdx = index; }
+      }
       return closestIdx;
     }
 
-    function isActiveCollectionValid() {
+    function isActiveCollectionValid(rows = navigationRows()) {
+      if (activeItemEl) {
+        const index = rows.findIndex(row => row.items.includes(activeItemEl));
+        if (index !== -1) {
+          activeCollectionIndex = index;
+          activeItemIndex = rows[index].items.indexOf(activeItemEl);
+          return true;
+        }
+      }
       if (!activeCollectionEl) return false;
-      const containers = getCollectionContainers();
-      const idx = containers.indexOf(activeCollectionEl);
-      if (idx === -1) return false;
-      activeCollectionIndex = idx;
-      return true;
+      activeCollectionIndex = rows.findIndex(row => row.container === activeCollectionEl);
+      activeItemIndex = -1;
+      return activeCollectionIndex !== -1;
     }
 
     function computeNextItemIndex(items, currentIndex, direction, wrap) {
@@ -215,179 +250,96 @@
       setTimeout(() => el.remove(), 400);
     }
 
-    function clearPrevCollectionHover(items) {
-      items.forEach(item => {
-        item.classList.remove('remapad-hover');
-        domSimulator.dispatchHoverEvents(item, false);
-      });
+    function clearActiveItem() {
+      if (activeItemEl?.classList.contains('remapad-hover')) {
+        activeItemEl.classList.remove('remapad-hover');
+        domSimulator.dispatchHoverEvents(activeItemEl, false);
+      }
+      activeItemEl = null;
+      activeItemIndex = -1;
     }
 
-    function activateCollectionItem(container, items, index, showHud = true) {
-      const item = items[index];
-      if (!item) return;
+    function activateCollectionItem(rows, rowIndex, index, keepColumn = false) {
+      const row = rows[rowIndex];
+      const item = row.items[index];
+      clearActiveItem();
+      activeCollectionIndex = rowIndex;
+      activeItemIndex = index;
+      activeItemEl = item;
+      setActiveCollectionEl(row.container);
+      if (!keepColumn || preferredInlineX === null) {
+        preferredInlineX = rectCenter(item.getBoundingClientRect()).x;
+      }
 
-      const rect = item.getBoundingClientRect();
-      preferredInlineX = rect.left + rect.width / 2;
-
-      clearPrevCollectionHover(items);
-      item.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-
-      const focusTarget = item.matches('a,button,[tabindex]') ? item
-        : item.querySelector('a,button,[tabindex]:not([tabindex="-1"])');
+      const focusTarget = item.matches('a,button,input,[tabindex]') ? item
+        : item.querySelector('a,button,input,[tabindex]:not([tabindex="-1"])');
       if (focusTarget) {
         callbacks.focusElement(focusTarget);
       } else {
+        item.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
         domSimulator.dispatchHoverEvents(item, true);
         item.classList.add('remapad-hover');
       }
 
-      if (showHud) {
-        const allContainers = getCollectionContainers();
-        showCNavHUD(
-          activeCollectionIndex,
-          allContainers.length,
-          activeItemIndex,
-          items.length,
-          getCollectionLabel(container)
-        );
-      }
-    }
-
-    function pickInitialItemIndex(items, direction) {
-      if (direction === 'left' || direction === 'up') {
-        return items.length - 1;
-      }
-      return 0;
+      const label = row.container ? getCollectionLabel(row.container)
+        : (item.getAttribute('aria-label') || item.textContent || '').trim().slice(0, 40);
+      showCNavHUD(rowIndex, rows.length, index, row.items.length, label);
     }
 
     function executeCollectionNav(action) {
-      const nav = callbacks.getSettings().navSettings;
-      const config = getCollectionConfig();
-
-      // Strategy: explicit collection wins; auto uses a collection config if one
-      // exists for the site, otherwise falls back to DOM-order focus movement.
-      const useCollection = nav.strategy === 'collection' || (nav.strategy === 'auto' && config);
-
-      if (!useCollection) {
-        if (action === 'nav_next_collection' || action === 'nav_next_item') {
-          callbacks.moveFocus(1);
-        } else {
-          callbacks.moveFocus(-1);
-        }
+      const rows = navigationRows();
+      const forward = action === 'nav_next_collection' || action === 'nav_next_item';
+      if (!rows.length) {
+        resetCollectionNavState();
+        callbacks.moveFocus(forward ? 1 : -1);
         return;
       }
 
-      if (!config) {
-        console.warn('[Remapad CS] No collection config for:', sitePolicy.hostname);
+      const moveRow = action === 'nav_next_collection' || action === 'nav_prev_collection';
+      const direction = moveRow ? (forward ? 'down' : 'up') : (forward ? 'right' : 'left');
+      // Dedicated row actions select an entire shelf until an item is chosen.
+      // A visual row has no DOM container, so focus an actual card instead.
+      if (moveRow && rows[0].container) {
+        const index = isActiveCollectionValid(rows)
+          ? clampIndex(activeCollectionIndex + (forward ? 1 : -1), 0, rows.length - 1)
+          : findClosestCollectionIndex(rows);
+        const { container, items } = rows[index];
+        clearActiveItem();
+        activeCollectionIndex = index;
+        preferredInlineX = null;
+        setActiveCollectionEl(container);
+        container.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        showCNavHUD(index, rows.length, -1, items.length, getCollectionLabel(container));
         return;
       }
 
-      if (action === 'nav_next_collection' || action === 'nav_prev_collection') {
-        const containers = getCollectionContainers();
-        if (!containers.length) return;
-
-        const direction = action === 'nav_next_collection' ? 1 : -1;
-
-        if (activeCollectionIndex === -1) {
-          activeCollectionIndex = findClosestCollectionIndex(containers);
-        } else {
-          activeCollectionIndex = clampIndex(activeCollectionIndex + direction, 0, containers.length - 1);
-        }
-
-        activeItemIndex = -1;
-
-        const activeContainer = containers[activeCollectionIndex];
-        setActiveCollectionEl(activeContainer);
-        activeContainer.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-
-        showCNavHUD(
-          activeCollectionIndex,
-          containers.length,
-          -1,
-          getCollectionItems(activeContainer).length,
-          getCollectionLabel(activeContainer)
-        );
-        return;
-      }
-
-      if (action === 'nav_next_item' || action === 'nav_prev_item') {
-        if (activeCollectionIndex === -1 || !isActiveCollectionValid()) {
-          executeCollectionNav('nav_next_collection');
-          if (activeCollectionIndex === -1) return;
-        }
-
-        const containers = getCollectionContainers();
-        const container = containers[activeCollectionIndex];
-        if (!container) return;
-
-        const items = getCollectionItems(container);
-        if (!items.length) return;
-
-        const direction = action === 'nav_next_item' ? 1 : -1;
-
-        if (activeItemIndex === -1) {
-          activeItemIndex = direction > 0 ? 0 : items.length - 1;
-        } else {
-          activeItemIndex = clampIndex(activeItemIndex + direction, 0, items.length - 1);
-        }
-
-        activateCollectionItem(container, items, activeItemIndex);
-      }
+      executeCollectionSpatialNav(direction, rows);
     }
 
-    function executeCollectionSpatialNav(direction) {
-      const nav = callbacks.getSettings().navSettings;
-      const config = getCollectionConfig();
-      if (!config) return;
+    function executeCollectionSpatialNav(direction, rows) {
+      const { wrapRows, wrapItems } = callbacks.getSettings().navSettings.collectionGrid;
+      const valid = isActiveCollectionValid(rows);
+      const index = valid ? activeCollectionIndex : findClosestCollectionIndex(rows);
+      const items = rows[index].items;
 
-      let containers = getCollectionContainers();
-      if (!containers.length) return;
-
-      if (activeCollectionIndex === -1 || !isActiveCollectionValid()) {
-        activeCollectionIndex = findClosestCollectionIndex(containers);
-        activeItemIndex = -1;
-      }
-
-      const container = containers[activeCollectionIndex];
-      const items = container ? getCollectionItems(container) : [];
-
-      if (activeItemIndex === -1 || !items[activeItemIndex]) {
-        if (!items.length) return;
-        activeItemIndex = pickInitialItemIndex(items, direction);
-        activateCollectionItem(container, items, activeItemIndex, false);
+      if (!valid || activeItemIndex === -1) {
+        const first = direction === 'left' || direction === 'up' ? items.length - 1 : 0;
+        activateCollectionItem(rows, index, first);
         return;
       }
 
-      const currentItem = items[activeItemIndex];
-      const currentRect = currentItem.getBoundingClientRect();
-
       if (direction === 'left' || direction === 'right') {
-        const nextIndex = computeNextItemIndex(items, activeItemIndex, direction, nav.collectionGrid.wrapItems);
-        if (nextIndex !== activeItemIndex) {
-          activeItemIndex = nextIndex;
-          activateCollectionItem(container, items, activeItemIndex);
-        }
+        const next = computeNextItemIndex(items, activeItemIndex, direction, wrapItems);
+        if (next !== activeItemIndex) activateCollectionItem(rows, index, next);
         return;
       }
 
       if (direction === 'up' || direction === 'down') {
-        const rowDelta = direction === 'down' ? 1 : -1;
-        let targetIndex = activeCollectionIndex + rowDelta;
-        if (nav.collectionGrid.wrapRows) {
-          targetIndex = (targetIndex + containers.length) % containers.length;
-        }
-        if (targetIndex < 0 || targetIndex >= containers.length) return;
-
-        const targetContainer = containers[targetIndex];
-        const targetItems = getCollectionItems(targetContainer);
-        if (!targetItems.length) return;
-
-        const inlineX = preferredInlineX ?? (currentRect.left + currentRect.width / 2);
-        const nextItemIndex = findNearestItemInRow(targetItems, inlineX);
-        activeCollectionIndex = targetIndex;
-        activeItemIndex = nextItemIndex;
-        setActiveCollectionEl(targetContainer);
-        activateCollectionItem(targetContainer, targetItems, activeItemIndex);
+        let target = index + (direction === 'down' ? 1 : -1);
+        if (wrapRows) target = (target + rows.length) % rows.length;
+        if (target < 0 || target >= rows.length || target === index) return;
+        const next = findNearestItemInRow(rows[target].items, preferredInlineX);
+        activateCollectionItem(rows, target, next, true);
       }
     }
 
@@ -513,16 +465,15 @@
 
     function executeSpatialNav(direction) {
       const nav = callbacks.getSettings().navSettings;
-      const config = getCollectionConfig();
-      const useCollection = nav.strategy === 'collection' ||
-        (nav.strategy === 'auto' && config);
+      const rows = navigationRows();
+      if (rows.length) {
+        executeCollectionSpatialNav(direction, rows);
+        return;
+      }
 
-      // Strategy selection mirrors executeCollectionNav: collection first, then
-      // explicit DOM-order, then spatial beam scoring over all focusable + card
-      // candidates.
-      if (useCollection && config) {
-        executeCollectionSpatialNav(direction);
-      } else if (nav.strategy === 'dom-order') {
+      // A preset may only apply on some routes, or cards may still be loading.
+      resetCollectionNavState();
+      if (nav.strategy === 'dom-order') {
         callbacks.moveFocus(direction === 'down' || direction === 'right' ? 1 : -1);
       } else {
         executeDomSpatialNav(direction);
@@ -530,16 +481,9 @@
     }
 
     function resetCollectionNavState() {
-      // Clear collection outline, hover states, indices, and the HUD. Safe to
-      // call from teardown or when focus leaves the collection context.
-      const config = getCollectionConfig();
-      if (config && activeCollectionEl) {
-        const items = getCollectionItems(activeCollectionEl);
-        clearPrevCollectionHover(items);
-      }
+      clearActiveItem();
       setActiveCollectionEl(null);
       activeCollectionIndex = -1;
-      activeItemIndex = -1;
       preferredInlineX = null;
       hideCNavHUD(true);
     }
@@ -550,6 +494,7 @@
       resetCollectionNavState,
       hideCNavHUD,
       getCollectionConfig,
+      getCollectionRows,
       getCollectionContainers,
       getCollectionItems,
       isActiveCollectionValid,

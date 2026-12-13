@@ -190,7 +190,9 @@
           callbacks: {
             getSettings: () => settings,
             injectOverlayStyles: () => overlayStyles.inject(),
-            focusElement,
+            focusElement: element => {
+              if (focusElement(element)) cursorController.suspendForNavigation();
+            },
             moveFocus,
             getControllerFocusedElement: () => controllerFocusedElement,
             setControllerFocusedElement: element => {

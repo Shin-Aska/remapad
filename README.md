@@ -52,6 +52,7 @@ navigation, keyboard shortcuts, or direct DOM actions.
 ## Features
 
 - Per-site profiles (Netflix, Prime Video, etc.) with a shared fallback
+- Collection Nav presets for grids of games, video shelves and search results
 - Visual mapping editor that shows your actual controller layout
 - Stick assignment: virtual cursor, scrolling, directional nav, or disabled
 - DOM actions: click, focus, scroll-to, fill, toggle, or control elements
