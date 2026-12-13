@@ -14,6 +14,7 @@
   const STORAGE_KEY = 'siteTutorialVersion';
   const OUTCOME_STORAGE_KEY = 'siteTutorialOutcome';
   const LEGACY_STORAGE_KEY = 'siteTutorialVersions';
+  const CONTROL_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'input', 'change'];
   const ACTIVATION_SOUND_OPTIONS = [
     { value: '__muted__', label: 'No notification (Muted)' },
     { value: 'access_point', label: 'Access Point' },
@@ -89,13 +90,6 @@
       };
       const style = callbacks.getControllerStyle?.() || callbacks.getIconStyle();
       return names[style] || 'your';
-    }
-
-    function getActivationChoice() {
-      const settings = callbacks.getSettings();
-      return settings.muteActivation
-        ? '__muted__'
-        : settings.notificationSound || 'access_point';
     }
 
     function buildSteps() {
@@ -389,8 +383,8 @@
     function syncActivationControls() {
       const select = tutorialElement?.querySelector('[data-remapad-activation-sound]');
       if (!select) return;
-      const settings = callbacks.getSettings();
-      select.value = getActivationChoice();
+      const settings = utils.notificationSettings(callbacks.getSettings());
+      select.value = settings.muteActivation ? '__muted__' : settings.notificationSound;
       tutorialElement.querySelector('[data-remapad-activation-preview]').disabled = settings.muteActivation;
       tutorialElement.querySelector('[data-remapad-activation-volume]').value = settings.notificationVolume;
       tutorialElement.querySelector('[data-remapad-activation-volume-output]').textContent = settings.notificationVolume + '%';
@@ -502,6 +496,7 @@
         closePromise = null;
         if (!tutorialElement) return;
       }
+      for (const type of CONTROL_EVENTS) global.removeEventListener(type, onControlEvent, true);
       document.removeEventListener('keydown', onKeyDown, true);
       tutorialElement.remove();
       tutorialElement = null;
@@ -544,31 +539,34 @@
       }
     }
 
-    function onClick(event) {
-      if (openingSetup || closePromise) return;
-      const choice = event.target.closest('[data-remapad-usage]');
-      if (choice?.dataset.remapadUsage === 'site') {
+    function onControlEvent(event) {
+      const control = event.target.closest?.('button, select, input, label');
+      if (!control || !tutorialElement?.contains(control)) return;
+      // A page can cancel the press that opens a native select or starts a
+      // slider drag. Keep those events local without cancelling their defaults.
+      event.stopImmediatePropagation();
+      if (control.disabled || openingSetup || closePromise) return;
+      if (event.type === 'click' && control.tagName === 'BUTTON') onButtonClick(control);
+      else if (event.type === 'change') onChange(event);
+      else if (event.type === 'input') onInput(event);
+    }
+
+    function onButtonClick(button) {
+      if (button.dataset.remapadUsage === 'site') {
         close({ outcome: 'completed' });
-        return;
-      }
-      if (choice?.dataset.remapadUsage === 'browser') {
+      } else if (button.dataset.remapadUsage === 'browser') {
         openNavigationSetup();
-        return;
-      }
-      if (event.target.closest('[data-remapad-tutorial-close]')) {
+      } else if (button.hasAttribute('data-remapad-tutorial-close')) {
         close();
-      } else if (event.target.closest('[data-remapad-tutorial-next]')) {
+      } else if (button.hasAttribute('data-remapad-tutorial-next')) {
         finishOrAdvance();
-      } else if (event.target.closest('[data-remapad-tutorial-prev]')) {
+      } else if (button.hasAttribute('data-remapad-tutorial-prev')) {
         move(-1);
-      } else if (event.target.closest('[data-remapad-activation-preview]')) {
+      } else if (button.hasAttribute('data-remapad-activation-preview')) {
         previewActivationSound();
-      } else {
-        const stepButton = event.target.closest('[data-remapad-tutorial-step]');
-        if (stepButton) {
-          activeStep = Number(stepButton.dataset.remapadTutorialStep);
-          render();
-        }
+      } else if (button.hasAttribute('data-remapad-tutorial-step')) {
+        activeStep = Number(button.dataset.remapadTutorialStep);
+        render();
       }
     }
 
@@ -668,12 +666,8 @@
           tutorialElement.setAttribute('role', 'dialog');
           tutorialElement.setAttribute('aria-modal', 'true');
           tutorialElement.setAttribute('aria-labelledby', 'remapad-tutorial-title');
-          // Capture within the overlay so host-page bubble handlers cannot
-          // swallow clicks on Skip or the tutorial controls.
-          tutorialElement.addEventListener('click', onClick, true);
-          tutorialElement.addEventListener('change', onChange);
-          tutorialElement.addEventListener('input', onInput);
           document.body.appendChild(tutorialElement);
+          for (const type of CONTROL_EVENTS) global.addEventListener(type, onControlEvent, true);
           document.addEventListener('keydown', onKeyDown, true);
           render();
         } catch (error) {

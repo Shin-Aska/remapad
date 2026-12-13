@@ -201,9 +201,11 @@ test('a mute during source loading or playback silences an opted-in chime', asyn
 
 function tutorialFixture() {
   const elements = new Map();
+  const windowCapture = new Map();
   function element() {
     return {
-      style: {}, dataset: {}, classList: { contains: () => true },
+      style: {}, dataset: {}, classList: { contains: () => true, add() {} },
+      contains: child => [...elements.values()].includes(child),
       setAttribute() {}, append() {}, appendChild() {}, replaceChildren() {}, remove() {},
       addEventListener() {}, removeEventListener() {}, scrollIntoView() {}, focus() {},
       getBoundingClientRect: () => ({ top: 1, left: 1, width: 10, height: 10 }),
@@ -213,10 +215,16 @@ function tutorialFixture() {
       }
     };
   }
-  const document = { ...element(), createElement: element, getElementById: () => null, body: element() };
+  const document = { ...element(), createElement: element, createTextNode: element, getElementById: () => null, body: element() };
   const context = load(['content/modules/tutorial-controller.js', 'options/modules/options-tutorial.js'], {
     document, setTimeout, clearTimeout, requestAnimationFrame: fn => fn(),
-    addEventListener() {}, removeEventListener() {}, RemapadDOM: { replaceStaticChildren() {} }
+    addEventListener(type, handler, capture) {
+      if (capture) windowCapture.set(type, handler);
+    },
+    removeEventListener(type, handler, capture) {
+      if (capture && windowCapture.get(type) === handler) windowCapture.delete(type);
+    },
+    RemapadDOM: { replaceStaticChildren() {} }
   });
   const data = {};
   const writes = [];
@@ -245,8 +253,74 @@ function tutorialFixture() {
     site.onStorageChanged(changes);
     for (const listener of listeners) listener(changes, 'local');
   }
-  return { site, options, change, data, writes, document };
+  function control(tagName, attribute) {
+    const selector = '[' + attribute + ']';
+    return Object.assign(document.querySelector(selector), {
+      tagName: tagName.toUpperCase(),
+      closest(tags) { return tags.split(/,\s*/).includes(tagName) ? this : null; },
+      matches: query => query === selector,
+      hasAttribute: name => name === attribute
+    });
+  }
+  // Simulate a page cancelling the event at the document unless the tutorial
+  // gets it at the window first. Native controls need their default actions.
+  function dispatch(type, target) {
+    let stopped = false;
+    windowCapture.get(type)?.({
+      type, target,
+      preventDefault() { assert.fail('Native control behavior was cancelled'); },
+      stopImmediatePropagation() { stopped = true; }
+    });
+    return stopped;
+  }
+  return { site, options, change, data, writes, document, windowCapture, control, dispatch };
 }
+
+test('Next advances before document capture can swallow the click and leaves page buttons alone', async () => {
+  const { site, document, windowCapture, control, dispatch } = tutorialFixture();
+  await site.showIfNeeded();
+  const step = document.querySelector('.remapad-tutorial-eyebrow');
+  const next = control('button', 'data-remapad-tutorial-next');
+  assert.equal(dispatch('click', { ...next }), false);
+  assert.match(step.textContent, /1\/6$/);
+  assert.equal(dispatch('click', next), true);
+  assert.match(step.textContent, /2\/6$/);
+  await site.close({ remember: false });
+  assert.equal(windowCapture.size, 0);
+});
+
+test('tutorial protects native sound and volume interactions and only saves committed changes', async () => {
+  const { site, document, control, dispatch, writes, windowCapture } = tutorialFixture();
+  await site.showIfNeeded();
+  for (let step = 0; step < 4; step++) site.handleButtonPress(15);
+  const sound = control('select', 'data-remapad-activation-sound');
+  const volume = control('input', 'data-remapad-activation-volume');
+  const preview = control('button', 'data-remapad-activation-preview');
+  assert.equal(sound.value, '__muted__');
+  assert.equal(preview.disabled, true);
+  for (const target of [sound, volume]) {
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      assert.equal(dispatch(type, target), true);
+      assert.equal(dispatch(type, { ...target }), false);
+    }
+  }
+  assert.deepEqual(writes, []);
+  sound.value = 'chime';
+  dispatch('input', sound);
+  dispatch('change', sound);
+  assert.equal(preview.disabled, false);
+  volume.value = '34';
+  dispatch('input', volume);
+  assert.equal(document.querySelector('[data-remapad-activation-volume-output]').textContent, '34%');
+  assert.deepEqual(writes, [{ muteActivation: false, notificationSound: 'chime' }]);
+  dispatch('change', volume);
+  sound.value = '__muted__';
+  dispatch('change', sound);
+  assert.equal(preview.disabled, true);
+  assert.deepEqual(writes.slice(1), [{ notificationVolume: 34 }, { muteActivation: true }]);
+  await site.close({ remember: false });
+  assert.equal(windowCapture.size, 0);
+});
 
 test('other tabs update the open sound step and dismiss only the tour that just finished', async () => {
   const { site, options, change, writes, document } = tutorialFixture();
