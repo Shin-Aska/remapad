@@ -199,14 +199,14 @@ test('a mute during source loading or playback silences an opted-in chime', asyn
   }
 });
 
-function tutorialFixture() {
+function tutorialFixture(iconStyle = 'xbox') {
   const elements = new Map();
   const windowCapture = new Map();
   function element() {
     return {
       style: {}, dataset: {}, classList: { contains: () => true, add() {} },
       contains: child => [...elements.values()].includes(child),
-      setAttribute() {}, append() {}, appendChild() {}, replaceChildren() {}, remove() {},
+      setAttribute() {}, append() {}, appendChild() {}, before() {}, replaceChildren() {}, remove() {},
       addEventListener() {}, removeEventListener() {}, scrollIntoView() {}, focus() {},
       getBoundingClientRect: () => ({ top: 1, left: 1, width: 10, height: 10 }),
       querySelector(selector) {
@@ -216,8 +216,8 @@ function tutorialFixture() {
     };
   }
   const document = { ...element(), createElement: element, createTextNode: element, getElementById: () => null, body: element() };
-  const context = load(['content/modules/tutorial-controller.js', 'options/modules/options-tutorial.js'], {
-    document, setTimeout, clearTimeout, requestAnimationFrame: fn => fn(),
+  const context = load(['shared/navigation-mode.js', 'content/modules/tutorial-controller.js', 'options/modules/options-tutorial.js'], {
+    document, Event, setTimeout, clearTimeout, requestAnimationFrame: fn => fn(),
     addEventListener(type, handler, capture) {
       if (capture) windowCapture.set(type, handler);
     },
@@ -237,11 +237,13 @@ function tutorialFixture() {
     onChanged: { addListener: listener => listeners.push(listener) }
   } };
   const settings = context.RemapadCS.Utils.notificationSettings();
+  const previews = [];
+  context.RemapadCS.Utils.playNotificationSound = async (preset, options) => previews.push([preset, options.volume]);
   const site = context.RemapadCS.TutorialController.create({
-    api, constants: { GLYPHS: { xbox: {} } }, utils: context.RemapadCS.Utils,
+    api, constants: { GLYPHS: context.RemapadNavigationMode.CONTROLLER_GLYPHS }, utils: context.RemapadCS.Utils,
     overlayStyles: { inject() {} },
     callbacks: {
-      getIconStyle: () => 'xbox', getActiveProfile: () => ({}),
+      getIconStyle: () => iconStyle, getActiveProfile: () => ({}),
       getSettings: () => settings, isSiteActive: () => true
     }
   });
@@ -257,6 +259,7 @@ function tutorialFixture() {
     const selector = '[' + attribute + ']';
     return Object.assign(document.querySelector(selector), {
       tagName: tagName.toUpperCase(),
+      dispatchEvent(event) { dispatch(event.type, this); },
       closest(tags) { return tags.split(/,\s*/).includes(tagName) ? this : null; },
       matches: query => query === selector,
       hasAttribute: name => name === attribute
@@ -273,7 +276,7 @@ function tutorialFixture() {
     });
     return stopped;
   }
-  return { site, options, change, data, writes, document, windowCapture, control, dispatch };
+  return { site, options, change, data, writes, previews, document, windowCapture, control, dispatch };
 }
 
 test('Next advances before document capture can swallow the click and leaves page buttons alone', async () => {
@@ -320,6 +323,37 @@ test('tutorial protects native sound and volume interactions and only saves comm
   assert.deepEqual(writes.slice(1), [{ notificationVolume: 34 }, { muteActivation: true }]);
   await site.close({ remember: false });
   assert.equal(windowCapture.size, 0);
+});
+
+test('the indicated gamepad button previews only the selected tutorial sound without saving or advancing', async () => {
+  for (const [style, button, glyph] of [
+    ['xbox', 2, 'X'], ['playstation', 2, '□'], ['nintendo', 2, 'Y'], ['retro8bitdo', 3, 'X']
+  ]) {
+    const { site, document, control, previews, writes } = tutorialFixture(style);
+    await site.showIfNeeded();
+    const hint = document.querySelector('.remapad-tutorial-gamepad-hint');
+    assert.doesNotMatch(hint.textContent, /preview/);
+    for (let step = 0; step < 4; step++) site.handleButtonPress(15);
+    assert.ok(hint.textContent.includes(`${glyph} preview`), style);
+    const sound = control('select', 'data-remapad-activation-sound');
+    const volume = control('input', 'data-remapad-activation-volume');
+    site.handleButtonPress(button);
+    assert.deepEqual(previews, []);
+    site.handleButtonPress(12);
+    assert.equal(sound.value, 'pop');
+    volume.value = '37';
+    assert.deepEqual(previews, []);
+    assert.equal(site.handleButtonPress(button), true);
+    assert.deepEqual(previews, [['pop', 0.37]]);
+    assert.deepEqual(writes, [{ muteActivation: false, notificationSound: 'pop' }]);
+    const step = document.querySelector('.remapad-tutorial-eyebrow');
+    assert.match(step.textContent, /5\/6$/);
+    site.handleButtonPress(0);
+    assert.match(step.textContent, /6\/6$/);
+    site.handleButtonPress(button);
+    assert.equal(previews.length, 1);
+    await site.close({ remember: false });
+  }
 });
 
 test('other tabs update the open sound step and dismiss only the tour that just finished', async () => {

@@ -134,7 +134,8 @@
           title: 'Choose an optional activation sound',
           body: 'Sound is off by default. Choose a chime to hear when Remapad loads on an active site. You can change it later under Miscellaneous Options → Play probe sound on activation.',
           visualClass: 'remapad-tutorial-visual--activation',
-          activation: true
+          activation: true,
+          previewButton: compactRetro ? 3 : 2
         },
         ...(showUsageChoice ? [{
           eyebrow: 'Browser setup',
@@ -358,7 +359,7 @@
       tutorialElement.querySelector('[data-remapad-tutorial-prev]').disabled = activeStep === 0;
       next.textContent = activeStep === steps.length - 1 ? 'Done' : 'Next';
       const dpadHint = step.chooseUsage ? 'D-pad ↑ ↓ to choose · ← back'
-        : step.activation ? 'D-pad ↑ ↓ changes sound' : 'D-pad ← → to browse';
+        : step.activation ? `D-pad ↑ ↓ sound · ${getGlyph(step.previewButton)} preview` : 'D-pad ← → to browse';
       tutorialElement.querySelector('.remapad-tutorial-gamepad-hint').textContent = `${dpadHint} · ${getGlyph(0)} confirm · ${getGlyph(1)} close`;
 
       const dots = tutorialElement.querySelector('.remapad-tutorial-dots');
@@ -622,6 +623,11 @@
         cycleActivationChoice(event.key === 'ArrowUp' ? -1 : 1);
         return;
       }
+      if (step.activation && (event.key === 'Enter' || event.key === ' ') &&
+          event.target.matches('[data-remapad-activation-preview]')) {
+        if (!event.repeat) previewActivationSound();
+        return;
+      }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') move(-1);
       else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') move(1);
       else if (event.key === 'Escape') close();
@@ -639,7 +645,8 @@
         else if (button === 1 || button === 9) close();
         return true;
       }
-      if (step.activation && button === 12) cycleActivationChoice(-1);
+      if (step.activation && button === step.previewButton) previewActivationSound();
+      else if (step.activation && button === 12) cycleActivationChoice(-1);
       else if (step.activation && button === 13) cycleActivationChoice(1);
       else if (button === 12 || button === 14) move(-1);
       else if (button === 13 || button === 15) move(1);
