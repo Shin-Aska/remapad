@@ -3,7 +3,7 @@
   "use strict";
   function create({ api, state, showToast, refresh, saveSettings, getShortcutLayout }) {
     const shared = global.RemapadNavigationMode;
-    const { OPTIONS_MAPPING_KEY, PROFILE_SHORTCUTS } = shared;
+    const { OPTIONS_MAPPING_KEY, PROFILE_SHORTCUTS, GAMEPAD_PASSTHROUGH } = shared;
     const holdSeconds = shared.HOLD_MS / 1000;
     const holdDuration = `${holdSeconds} ${holdSeconds === 1 ? "second" : "seconds"}`;
     const shortcutButtonNames = {
@@ -74,7 +74,7 @@
       const fallback = JSON.stringify(bindings);
       let virtual = virtualSites.get(key);
       if (!virtual || virtual.fallback !== fallback) {
-        virtual = {fallback,set:shared.createProfileSet(bindings)};
+        virtual = {fallback,set:shared.createProfileSet(bindings, key)};
         virtualSites.set(key,virtual);
       }
       return virtual.set;
@@ -86,8 +86,11 @@
     function canEditMappings() {
       return editing && effectiveEnabled && draft.navigationModeInitialized;
     }
+    function editingPassthrough() {
+      return canEditMappings() && site() !== "default" && selectedProfile().profileId === GAMEPAD_PASSTHROUGH.profileId;
+    }
     function getMapping() {
-      if (!canEditMappings())
+      if (!canEditMappings() || editingPassthrough())
         return null;
       return site() === "default" ? draft.navigationModeDefaultMapping : selectedProfile().bindings;
     }
@@ -114,7 +117,7 @@
       const data = await api.storage.local.get(Object.keys(draft));
       Object.assign(draft, data);
       savedWebsiteMappings = data.navigationModeWebsiteMappings || {};
-      draft.navigationModeWebsiteMappings = Object.fromEntries(Object.entries(savedWebsiteMappings).map(([host, value]) => [host, shared.normalizeProfileSet(value, fallbackBindings(host))]));
+      draft.navigationModeWebsiteMappings = Object.fromEntries(Object.entries(savedWebsiteMappings).map(([host, value]) => [host, shared.normalizeProfileSet(value, fallbackBindings(host), host)]));
       if (!draft.navigationModeInitialized)
         draft.navigationModeDefaultMapping = { ...state.getSettings().defaultMapping, 6: "prev_tab", 7: "next_tab" };
       virtualSites.clear();
@@ -366,12 +369,13 @@
       shortcuts.replaceChildren();
       shortcuts.hidden = true;
       const blocked = editing && !canEditMappings();
+      const passthrough = editingPassthrough();
       const canvas = document.querySelector(".gamepad-canvas");
-      canvas.inert = blocked;
-      canvas.hidden = blocked;
+      canvas.inert = blocked || passthrough;
+      canvas.hidden = blocked || passthrough;
       unavailable.hidden = !blocked;
-      document.getElementById("mapping-context-status").hidden = blocked;
-      document.getElementById("reset-btn").disabled = blocked || permissionPending;
+      document.getElementById("mapping-context-status").hidden = blocked || passthrough;
+      document.getElementById("reset-btn").disabled = blocked || passthrough || permissionPending;
       editor.tabIndex = -1;
       controls.tabIndex = -1;
       shortcuts.tabIndex = -1;
@@ -514,7 +518,7 @@
       if (!editing) return;
       if (blocked) return;
       if (site() === "default") {
-        element("p", "Navigation Mode defaults apply to sites without their own profiles.", editor);
+        element("p", "These defaults apply to sites without custom mappings. Every website also has a Gamepad Passthrough profile for playing games.", editor);
         return;
       }
       const set = setForSite(), current = selectedProfile();
@@ -544,13 +548,15 @@
         if (!name?.trim())
           return;
         const id = set.nextProfileId++;
-        set.profiles.push({ profileId: id, name: name.trim(), bindings: structuredClone(current.bindings) });
+        const bindings = passthrough ? fallbackBindings(site()) : current.bindings;
+        const insertAt = set.profiles.at(-1).profileId === GAMEPAD_PASSTHROUGH.profileId ? set.profiles.length - 1 : set.profiles.length;
+        set.profiles.splice(insertAt, 0, { profileId: id, name: name.trim(), bindings: structuredClone(bindings) });
         profileId = id;
         touch();
         render();
         refresh();
       });
-      button("Rename", actions, () => {
+      const renameProfile = button("Rename", actions, () => {
         const name = prompt("Profile name", current.name);
         if (name?.trim()) {
           current.name = name.trim();
@@ -559,11 +565,8 @@
           refresh();
         }
       });
+      renameProfile.disabled = passthrough;
       const deleteProfile = button("Delete", actions, () => {
-        if (set.profiles.length === 1) {
-          showToast("Keep at least one site profile.");
-          return;
-        }
         if (!confirm(`Delete ${current.name}?`))
           return;
         set.profiles.splice(set.profiles.indexOf(current), 1);
@@ -572,7 +575,7 @@
         render();
         refresh();
       });
-      deleteProfile.disabled = set.profiles.length === 1;
+      deleteProfile.disabled = passthrough || set.profiles.filter(p => p.profileId !== GAMEPAD_PASSTHROUGH.profileId).length === 1;
       for (const [label, offset] of [["Move earlier", -1], ["Move later", 1]]) {
         const move = button(label, actions, () => {
           const i = set.profiles.indexOf(current), j = i + offset;
@@ -584,6 +587,12 @@
           refresh();
         });
         move.disabled = set.profiles.indexOf(current) + offset < 0 || set.profiles.indexOf(current) + offset >= set.profiles.length;
+      }
+      if (passthrough) {
+        const note = element("p", "The game receives your controller input directly. Only Profile Shortcuts stay active. ", editor);
+        note.append(set.profiles[0] === current
+          ? "This is the starting profile for new tabs after you save."
+          : "Move this profile to the top and save to start here in new tabs.");
       }
       shortcuts.hidden = false;
       element("h4", "Profile Shortcuts", shortcuts);

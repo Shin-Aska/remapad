@@ -16,6 +16,7 @@
   const nativeAddEventListener = window.addEventListener;
   const nativeRemoveEventListener = window.removeEventListener;
   const wrappedGamepadListeners = new WeakMap();
+  const hiddenConnections = new Map();
   let active = true;
 
   // WeakMap keys are the original listener functions/objects so callers can
@@ -38,6 +39,11 @@
       if (!create) return null;
       listeners.set(key, function wrappedGamepadListener(event) {
         if (active && document.documentElement.getAttribute('data-remapad-active') === 'true') {
+          if (event.gamepad) {
+            const { index, id } = event.gamepad;
+            if (type === 'gamepadconnected') hiddenConnections.set(index, id);
+            else hiddenConnections.delete(index);
+          }
           event.stopImmediatePropagation();
           return;
         }
@@ -78,8 +84,26 @@
     window.removeEventListener = remapadRemoveEventListener;
   }
 
+  // Some games begin polling only after gamepadconnected. Announce a pad
+  // once if the page missed its connection and it is still plugged in.
+  function revealConnections() {
+    if (!hiddenConnections.size) return;
+    const pending = [...hiddenConnections];
+    hiddenConnections.clear();
+    if (!nativeGetGamepads || typeof GamepadEvent !== 'function') return;
+    let pads;
+    try { pads = nativeGetGamepads.call(navigator); } catch (_) { return; }
+    for (const [index, id] of pending) {
+      const gamepad = pads[index];
+      if (gamepad?.connected && gamepad.id === id) {
+        window.dispatchEvent(new GamepadEvent('gamepadconnected', { gamepad }));
+      }
+    }
+  }
+
   function deactivate() {
     active = false;
+    hiddenConnections.clear();
     document.documentElement.removeAttribute('data-remapad-active');
     if (nativeGetGamepads && navigator.getGamepads === remapadGetGamepads) {
       navigator.getGamepads = nativeGetGamepads;
@@ -94,5 +118,6 @@
 
   activate();
   nativeAddEventListener.call(document, 'remapad:activate', activate);
+  nativeAddEventListener.call(document, 'remapad:passthrough', revealConnections);
   nativeAddEventListener.call(document, 'remapad:deactivate', deactivate);
 })();

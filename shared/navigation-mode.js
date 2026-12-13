@@ -5,6 +5,11 @@
   const HOLD_MS = 600;
   const ASSEMBLY_MS = 200;
   const OPTIONS_MAPPING_KEY = '__remapad_options__';
+  // Editable profiles have positive IDs. Reserve zero so existing sites keep
+  // their IDs, order and active tab selections when the built-in is added.
+  const GAMEPAD_PASSTHROUGH = Object.freeze({
+    profileId: 0, name: 'Gamepad Passthrough', bindings: Object.freeze({})
+  });
   const OPTIONS_PAGE_PROFILE = Object.freeze({
     0: 'select', 1: 'back', 2: 'none', 3: 'none',
     4: 'prev_tab', 5: 'next_tab', 6: 'none', 7: 'none',
@@ -166,16 +171,36 @@
     }));
   }
 
-  function createProfileSet(bindings = {}) {
-    return { profiles: [{ profileId: 1, name: 'Navigation', bindings: { ...bindings } }], profileShortcuts: normalizeShortcutOverrides(), nextProfileId: 2 };
+  function createProfileSet(bindings = {}, siteKey) {
+    return normalizeProfileSet(null, bindings, siteKey);
   }
-  function normalizeProfileSet(value, fallbackBindings = {}) {
-    if (!value || !Array.isArray(value.profiles)) return createProfileSet(fallbackBindings);
+  function normalizeProfileSet(value, fallbackBindings = {}, siteKey) {
+    const profiles = [];
     const seen = new Set();
-    const profiles = value.profiles.filter(profile => profile && Number.isInteger(profile.profileId) && profile.profileId > 0 && !seen.has(profile.profileId) && seen.add(profile.profileId)).map(profile => ({ profileId: profile.profileId, name: typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : 'Profile', bindings: { ...fallbackBindings, ...(profile.bindings && typeof profile.bindings === 'object' ? profile.bindings : {}) } }));
-    if (!profiles.length) return createProfileSet(fallbackBindings);
-    const profileShortcuts = normalizeShortcutOverrides(value.profileShortcuts);
-    return { profiles, profileShortcuts, nextProfileId: Math.max(Number.isInteger(value.nextProfileId) ? value.nextProfileId : 1, ...profiles.map(profile => profile.profileId + 1)) };
+    for (const profile of Array.isArray(value?.profiles) ? value.profiles : []) {
+      const id = profile?.profileId;
+      if (!Number.isInteger(id) || id < 0 || seen.has(id)) continue;
+      seen.add(id);
+      if (id === GAMEPAD_PASSTHROUGH.profileId) {
+        // Only its position is configurable. Never inherit navigation bindings.
+        if (siteKey !== OPTIONS_MAPPING_KEY) profiles.push(GAMEPAD_PASSTHROUGH);
+        continue;
+      }
+      profiles.push({
+        profileId: id,
+        name: typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : 'Profile',
+        bindings: { ...fallbackBindings, ...(profile.bindings && typeof profile.bindings === 'object' ? profile.bindings : {}) }
+      });
+    }
+    if (!profiles.some(profile => profile.profileId > 0)) {
+      profiles.unshift({ profileId: 1, name: 'Navigation', bindings: { ...fallbackBindings } });
+    }
+    if (siteKey !== OPTIONS_MAPPING_KEY && !seen.has(GAMEPAD_PASSTHROUGH.profileId)) profiles.push(GAMEPAD_PASSTHROUGH);
+    return {
+      profiles,
+      profileShortcuts: normalizeShortcutOverrides(value?.profileShortcuts),
+      nextProfileId: Math.max(Number.isInteger(value?.nextProfileId) ? value.nextProfileId : 1, ...profiles.map(profile => profile.profileId + 1))
+    };
   }
   function areInputsNeutral(buttons, gamepad, navSettings, controllerStyle, deadzone = 0.3) {
     if (buttons.some(Boolean)) return false;
@@ -279,7 +304,7 @@
     return { sample, reset, isBuffered: id => neutral || pending.has(id) || Boolean(chord?.keys.includes(id)) };
   }
   global.RemapadNavigationMode = {
-    BROAD_ORIGIN, HOLD_MS, ASSEMBLY_MS, OPTIONS_MAPPING_KEY, OPTIONS_PAGE_PROFILE, SETTINGS_SECTION_ACTIONS,
+    BROAD_ORIGIN, HOLD_MS, ASSEMBLY_MS, OPTIONS_MAPPING_KEY, GAMEPAD_PASSTHROUGH, OPTIONS_PAGE_PROFILE, SETTINGS_SECTION_ACTIONS,
     PROFILE_SHORTCUTS, CONTROLLER_STYLE_PATTERNS, CONTROLLER_GLYPHS, shortcutLayout, sampleShortcutButtons, bufferedDpadStick,
     optionsNavigationBindings, areInputsNeutral, normalizeChord, validateShortcuts, resolveProfileShortcuts,
     createProfileSet, normalizeProfileSet, createChordDetector

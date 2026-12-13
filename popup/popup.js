@@ -237,7 +237,10 @@ function updateActiveIndicators() {
     const navigationSet = usesNavigation && navigationMappings[currentHostname];
     const hasCustom = !!navigationSet || settings.websiteMappings[currentHostname] !== undefined;
     if (usesNavigation) {
-      mappingStatusBadge.textContent = navigationSet ? `${navigationSet.profiles?.length || 1} navigation profiles` : 'Navigation defaults';
+      const count = navigationModeStatus.profileCount || navigationSet?.profiles?.length;
+      mappingStatusBadge.textContent = totalActive && navigationModeStatus.gamepadPassthrough
+        ? 'Gamepad Passthrough'
+        : navigationSet && count ? `${count} navigation profiles` : 'Navigation defaults';
       customizeSiteBtn.textContent = `Edit navigation profiles for ${currentHostname}`;
       customizeSiteBtn.setAttribute('aria-label', customizeSiteBtn.textContent);
       return;
@@ -483,7 +486,7 @@ async function refreshNavigationStatus() {
     }
     if (generation !== statusRevision) return;
 
-    navigationModeStatus = mode?.success ? mode : null;
+    navigationModeStatus = mode?.success ? { ...mode, profileCount: ready?.profileCount, gamepadPassthrough: ready?.gamepadPassthrough } : null;
     workerActive = ready?.active === true;
     updateActiveIndicators();
     if (!mode?.success || !mode.requestedEnabled) {
@@ -496,6 +499,8 @@ async function refreshNavigationStatus() {
       label.textContent = 'Navigation Mode is paused on this site.';
     } else if (!currentTabId) {
       label.textContent = 'Browse is available; this page cannot use site controls.';
+    } else if (workerActive && ready.gamepadPassthrough) {
+      label.textContent = 'The site receives gamepad input directly. Only Profile Shortcuts are active.';
     } else {
       label.textContent = workerActive
         ? 'Navigation Mode is ready on this site.'

@@ -861,7 +861,7 @@ async function getNavigationProfile(sender, direction) {
   const hostname = options ? OPTIONS_MAPPING_KEY : normalizeMappedHostname(new URL(source.url).hostname);
   const data = await api.storage.local.get(['navigationModeWebsiteMappings', 'navigationModeDefaultMapping', 'websiteMappings']);
   const fallback = options ? RemapadNavigationMode.optionsNavigationBindings(data.websiteMappings?.[hostname]) : data.navigationModeDefaultMapping;
-  const set = RemapadNavigationMode.normalizeProfileSet(data.navigationModeWebsiteMappings?.[hostname], fallback);
+  const set = RemapadNavigationMode.normalizeProfileSet(data.navigationModeWebsiteMappings?.[hostname], fallback, hostname);
   const key = `navigationProfile:${sender.tab.id}:${hostname}`;
   const session = api.storage.session ? await api.storage.session.get(key) : {};
   let index = set.profiles.findIndex(profile => profile.profileId === (session[key] ?? navigationSessions.get(key)));
@@ -895,7 +895,7 @@ async function saveNavigationMappings(message) {
     else {
       if (!RemapadNavigationMode.validateShortcuts(change.value?.profileShortcuts).valid) throw new Error('Invalid profile shortcuts.');
       const fallback = host === OPTIONS_MAPPING_KEY ? RemapadNavigationMode.optionsNavigationBindings(data.websiteMappings?.[host]) : data.navigationModeDefaultMapping;
-      mappings[host] = RemapadNavigationMode.normalizeProfileSet(change.value, fallback);
+      mappings[host] = RemapadNavigationMode.normalizeProfileSet(change.value, fallback, host);
     }
   }
   const update = { navigationModeWebsiteMappings: mappings };
@@ -923,7 +923,7 @@ async function getBrowseContext(sender) {
     const data = await api.storage.local.get(['navigationModeEnabled', 'globalEnabled', 'enabledSites', 'navigationModeWebsiteMappings']);
     if (data.navigationModeEnabled === true && data.globalEnabled !== false && data.enabledSites?.[hostname] !== false &&
         await api.permissions.contains({ origins: [RemapadNavigationMode.BROAD_ORIGIN] })) {
-      profileShortcuts = RemapadNavigationMode.normalizeProfileSet(data.navigationModeWebsiteMappings?.[hostname]).profileShortcuts;
+      profileShortcuts = RemapadNavigationMode.normalizeProfileSet(data.navigationModeWebsiteMappings?.[hostname], {}, hostname).profileShortcuts;
     }
   }
   return { success: true, sourceTab, profileShortcuts };
@@ -968,6 +968,9 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
     work = queueNavigationWrite(async () => {
       if (!Number.isInteger(message.button) || message.button < 0 || message.button > 15 || typeof message.actionValue !== 'string') throw new Error('Invalid button mapping.');
       const current = await getNavigationProfile(sender);
+      if (current.profileId === RemapadNavigationMode.GAMEPAD_PASSTHROUGH.profileId) {
+        throw new Error('Gamepad Passthrough only uses Profile Shortcuts. Switch profiles to edit button mappings.');
+      }
       const data = await api.storage.local.get('navigationModeWebsiteMappings');
       const mappings = { ...(data.navigationModeWebsiteMappings || {}) };
       const set = current.profileSet;

@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-async function popupFixture(initialRules, navigationStatus) {
+async function popupFixture(initialRules, navigationStatus, tabStatus = { active: true }) {
   const elements = new Map();
   const data = {
     globalEnabled: true,
@@ -30,7 +30,7 @@ async function popupFixture(initialRules, navigationStatus) {
   const chrome = {
     tabs: {
       query: async () => [{ id: 1, url: 'https://test.example/watch' }],
-      sendMessage: async () => ({ active: true }),
+      sendMessage: async () => tabStatus,
       create: async () => { opened += 1; },
     },
     permissions: { contains: async () => true },
@@ -67,6 +67,16 @@ async function popupFixture(initialRules, navigationStatus) {
 }
 
 const rule = '*://test.example/*';
+test('popup identifies Gamepad Passthrough and still honors site exclusions', async () => {
+  const { elements, change } = await popupFixture([], async () => ({
+    success: true, enabled: true, requestedEnabled: true, hasBroad: true
+  }), { active: true, gamepadPassthrough: true, profileCount: 2 });
+  assert.equal(elements.get('mapping-status-badge').textContent, 'Gamepad Passthrough');
+  assert.match(elements.get('navigation-status').textContent, /Only Profile Shortcuts/);
+  await change([rule]);
+  assertExcluded(elements);
+});
+
 function assertExcluded(elements) {
   assert.equal(elements.get('mapping-status-badge').textContent, 'Excluded in settings');
   assert.equal(elements.get('site-toggle').checked, false);

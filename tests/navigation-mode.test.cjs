@@ -25,6 +25,29 @@ test('schema retains stable numeric ids and rejects duplicate or subset chords',
   assert.equal(set.profiles[0].profileId,8); assert.equal(set.nextProfileId,9);
 });
 
+test('Passthrough is a single built-in website profile with no inherited bindings', () => {
+  const n = schema();
+  const defaults = { 0: 'click', 6: 'prev_tab' };
+  const game = n.GAMEPAD_PASSTHROUGH;
+  const fresh = n.createProfileSet(defaults);
+  assert.equal(fresh.profiles[0].name, 'Navigation');
+  assert.equal(fresh.profiles[1].name, 'Gamepad Passthrough');
+  assert.equal(fresh.nextProfileId, 2);
+  const existing = { profileId: 8, name: game.name, bindings: { 0: 'back' } };
+  const legacy = n.normalizeProfileSet({ profiles: [existing], nextProfileId: 12 }, defaults);
+  assert.equal(legacy.nextProfileId, 12);
+  assert.equal(legacy.profiles[0].bindings[0], 'back');
+  assert.equal(legacy.profiles[1].profileId, game.profileId);
+  const edited = n.normalizeProfileSet({
+    profiles: [{ ...game, name: 'Renamed', bindings: defaults }, existing, game]
+  }, defaults);
+  assert.equal(edited.profiles.length, 2);
+  assert.equal(edited.profiles[0].name, game.name);
+  assert.deepEqual(Object.keys(edited.profiles[0].bindings), []);
+  assert.equal(n.normalizeProfileSet(edited, defaults, n.OPTIONS_MAPPING_KEY).profiles.length, 1);
+  assert.equal(n.createProfileSet(defaults, n.OPTIONS_MAPPING_KEY).profiles.length, 1);
+});
+
 test('defaults follow the standard buttons and the compact 8BitDo and N64 inputs', () => {
   const n = schema();
   const overrides = n.createProfileSet().profileShortcuts;
@@ -518,6 +541,119 @@ test('content input gate blocks actions and stick continuation while swap or neu
   assert.equal(context.continued, true); assert.equal(context.sampled, 0);
 });
 
+test('Passthrough hands the pad to the page, polls only shortcuts, and waits for release on return', async () => {
+  const b = await background();
+  await b.request({ type: 'SET_NAVIGATION_MODE', enabled: true });
+  const sender = { id: 'extension', frameId: 0, url: 'https://example.com/', tab: { id: 1, url: 'https://example.com/' } };
+  const pad = { connected: true, index: 0, id: 'Xbox', mapping: 'standard', axes: [0, 0, 0, 0], buttons: [] };
+  const getGamepads = () => [pad];
+  const attrs = new Map();
+  const document = Object.assign(new EventTarget(), {
+    hasFocus: () => true, getElementById: () => null,
+    createElement: () => ({ style: {}, setAttribute() {} }),
+    documentElement: { setAttribute: (k,v) => attrs.set(k,v), getAttribute: k => attrs.get(k),
+      removeAttribute: k => attrs.delete(k), append() {} }
+  });
+  // The page and the isolated script see separate navigator objects.
+  class GamepadEvent extends Event {
+    constructor(type, { gamepad }) { super(type); this.gamepad = gamepad; }
+  }
+  const page = { window: new EventTarget(), navigator: { getGamepads }, document, GamepadEvent };
+  const script = file => fs.readFileSync(path.join(root, 'content', file), 'utf8');
+  vm.runInNewContext(script('gamepad_blocker.js'), page);
+  const received = [];
+  for (const type of ['gamepadconnected', 'gamepaddisconnected']) {
+    page.window.addEventListener(type, () => received.push(type));
+  }
+  let poll, now = 0, cursorUpdates = 0, hud = false;
+  const messages = [];
+  const chrome = {
+    storage: { local: { get: async () => b.data }, onChanged: { addListener() {} } },
+    runtime: {
+      onMessage: { addListener() {}, removeListener() {} },
+      async sendMessage(message) {
+        if (['OPEN_BROWSE', 'BROWSER_ACTION'].includes(message.type)) {
+          messages.push(message.action || message.type);
+          return { success: true };
+        }
+        return b.request(message, sender);
+      }
+    }
+  };
+  const context = vm.createContext({
+    chrome, document, navigator: { getGamepads }, location: new URL(sender.url), structuredClone,
+    CustomEvent: Event, performance: { now: () => now }, setTimeout() {}, clearTimeout() {},
+    setInterval(fn) { poll = fn; return 1; }, clearInterval() {}, addEventListener() {}, removeEventListener() {},
+    RemapadNavigationMode: schema()
+  });
+  context.window = context;
+  for (const name of ['constants', 'utils', 'settings-store', 'controller-style', 'messaging-client']) {
+    vm.runInContext(script('modules/' + name + '.js'), context);
+  }
+  const moduleFor = instance => ({ create: () => instance });
+  Object.assign(context.RemapadCS, {
+    OverlayStyles: moduleFor({ remove() {} }),
+    ModalFocusManager: moduleFor({ stopObserver() {} }),
+    NavigationController: moduleFor({ resetCollectionNavState() {} }),
+    CursorController: moduleFor({ update() { cursorUpdates++; }, hide() {}, remove() {} }),
+    HudController: moduleFor({ update() { hud = true; }, remove() { hud = false; }, isVisible: () => false, handleButtonPress() {} }),
+    TutorialController: moduleFor({ showIfNeeded: async () => {}, isVisible: () => false, close() {}, handleButtonPress() {} }),
+    AutoplayService: moduleFor({ checkAutoplayPolicy: async () => ({ mediaelement: 'allowed' }), silenceActivation() {} })
+  });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  function sample(...ids) {
+    pad.buttons = buttons(...ids).map(pressed => ({ pressed }));
+    poll();
+  }
+  async function hold(...ids) {
+    sample(...ids);
+    now += context.RemapadNavigationMode.HOLD_MS;
+    sample(...ids);
+    await flush();
+  }
+  vm.runInContext(script('content_script.js'), context);
+  await flush();
+  sample();
+  assert.equal(hud, true);
+  assert.equal(page.navigator.getGamepads()[0], null);
+  page.window.dispatchEvent(new GamepadEvent('gamepadconnected', { gamepad: pad }));
+  const unplugged = { ...pad, index: 1 };
+  page.window.dispatchEvent(new GamepadEvent('gamepadconnected', { gamepad: unplugged }));
+  page.window.dispatchEvent(new GamepadEvent('gamepaddisconnected', { gamepad: unplugged }));
+  assert.deepEqual(received, []);
+
+  await hold(9, 14);
+  assert.equal(hud, false);
+  assert.equal(page.navigator.getGamepads()[0], pad);
+  assert.deepEqual(received, ['gamepadconnected']);
+  document.dispatchEvent(new Event('remapad:passthrough'));
+  page.window.dispatchEvent(new Event('gamepaddisconnected'));
+  page.window.dispatchEvent(new Event('gamepadconnected'));
+  assert.deepEqual(received, ['gamepadconnected', 'gamepaddisconnected', 'gamepadconnected']);
+  sample();
+  const before = cursorUpdates;
+  pad.axes[0] = 1;
+  pad.axes[3] = -1;
+  sample(6, 7);
+  sample();
+  assert.equal(cursorUpdates, before);
+  assert.deepEqual(messages, []);
+  pad.axes.fill(0);
+  await hold(8, 9);
+  sample();
+  await hold(0, 8);
+  sample();
+  assert.deepEqual(messages, ['OPEN_BROWSE', 'close_tab']);
+  await hold(9, 15);
+  assert.equal(hud, true);
+  assert.equal(page.navigator.getGamepads()[0], null);
+  sample(6);
+  assert.equal(messages.length, 2);
+  sample();
+  sample(6);
+  assert.equal(messages.at(-1), 'prev_tab');
+});
+
 test('neutral gate ignores unused, HAT, and sentinel axes but waits for configured sticks', () => {
   const n = schema();
   const nav = { enabled: true, leftStick: { enabled: true, mode: 'cursor' }, rightStick: { enabled: false, mode: 'scroll' } };
@@ -569,6 +705,38 @@ test('external wildcard loss clears persisted intent and ownership before direct
   await b.request({ type: 'SET_NAVIGATION_MODE', enabled: true, acquiredBroad: true });
   assert.equal(b.data.navigationModeOwnsBroadAccess, true);
 });
+test('Passthrough works on unsaved sites, survives reload per tab and can start new tabs', async () => {
+  const b = await background({ data: { websiteMappings: {} } });
+  await b.request({ type: 'SET_NAVIGATION_MODE', enabled: true });
+  const sender = id => ({ id: 'extension', frameId: 0, url: 'https://example.com/', tab: { id, url: 'https://example.com/' } });
+  const read = id => b.request({ type: 'GET_NAVIGATION_PROFILE' }, sender(id));
+  const change = (id, direction) => b.request({ type: 'SWITCH_NAVIGATION_PROFILE', direction }, sender(id));
+  const game = schema().GAMEPAD_PASSTHROUGH;
+  assert.equal((await read(1)).profileId, 1);
+  const active = await change(1, 'previous');
+  assert.equal(active.profileId, game.profileId);
+  assert.equal((await read(1)).profileId, game.profileId);
+  assert.equal((await read(2)).profileId, 1);
+  const edit = await b.request({ type: 'SAVE_NAVIGATION_BUTTON', profileId: game.profileId,
+    expectedBindings: {}, button: 0, actionValue: 'click' }, sender(1));
+  assert.equal(edit.success, false);
+  assert.equal(b.data.navigationModeWebsiteMappings['example.com'], undefined);
+  const set = active.profileSet;
+  set.profiles.reverse();
+  set.profileShortcuts.previous = [4, 5];
+  assert.equal((await b.request({ type: 'SAVE_NAVIGATION_MODE_MAPPINGS', websiteChanges: {
+    'example.com': { expected: null, value: set }
+  } })).success, true);
+  assert.equal((await read(2)).profileId, 1);
+  const newTab = await read(3);
+  assert.equal(newTab.profileId, game.profileId);
+  assert.equal(newTab.profileSet.profileShortcuts.previous.join(','), '4,5');
+  assert.equal((await change(3, 'next')).profileId, 1);
+  assert.equal((await change(3, 'next')).profileId, game.profileId);
+  b.data.globalEnabled = false;
+  assert.equal((await change(3, 'next')).success, false);
+});
+
 test('Quick Map preserves an effective adapter template and rejects concurrent mapping changes', async () => {
   const b = await background();
   await b.request({ type: 'SET_NAVIGATION_MODE', enabled: true });
@@ -717,10 +885,10 @@ test('mapping conflicts ignore object key order while preserving ordered profile
   };
   const second = {profileId:2,name:'Second',bindings:{...profile.bindings}};
   const value = {profiles:[profile,second],profileShortcuts:{next:[4,5],previous:[]},nextProfileId:3};
-  const expected = { ...set, profileShortcuts: { next: [], previous: [] } };
+  const expected = { ...set, profiles: [profile], profileShortcuts: { next: [], previous: [] } };
   const result = await b.request({type:'SAVE_NAVIGATION_MODE_MAPPINGS',websiteChanges:{'example.com':{expected,value}}});
   assert.equal(result.success,true);
-  assert.equal(b.data.navigationModeWebsiteMappings['example.com'].profiles.length,2);
+  assert.equal(b.data.navigationModeWebsiteMappings['example.com'].profiles.map(p => p.profileId).join(','), '1,2,0');
   const stored = b.data.navigationModeWebsiteMappings['example.com'];
   const reordered = {...stored,profiles:[...stored.profiles].reverse()};
   assert.equal((await b.request({type:'SAVE_NAVIGATION_MODE_MAPPINGS',websiteChanges:{'example.com':{expected:reordered,value:stored}}})).success,false);

@@ -170,6 +170,18 @@ editor shows the equivalent buttons for the controller layout. Use **Profile
 Shortcuts** to record, clear, or restore a combination for that site. Hold all
 buttons for the duration shown and release them before using the shortcut again.
 
+For web games, switch to the built-in **Gamepad Passthrough** profile. It comes
+last on every website, so from the first profile you can hold **Start + D-pad
+Left** for 0.6 seconds to enter it. Release the buttons, then hold **Start +
+D-pad Right** to return. The game receives the controller directly. Remapad
+pauses button mappings, stick controls and overlays. **Profile Shortcuts** still
+work, including Browse and Close Browser Tab. Clear or change any combinations
+that conflict with the game.
+
+To start new tabs in this profile, select the site in **Browser Navigation Mode
+mappings**, choose **Gamepad Passthrough**, use **Move earlier** until it comes
+first, then **Save Changes**. Each open tab keeps its current profile on reload.
+
 Select **Remapad Settings** in the mapping editor to set up profiles and shortcuts
 for the Settings tab. Its default Navigation Mode mapping uses LT and RT to
 switch browser tabs and LB and RB to switch Settings sections.

@@ -116,10 +116,18 @@
     return controllerStyle.resolve(settings.iconStyle);
   }
 
-  function isSiteActive() {
+  function isSiteEnabled() {
     if (!siteMappingActive) return false;
     if (!settings.globalEnabled) return false;
     return settings.enabledSites[currentHostname] !== false;
+  }
+
+  function isGamepadPassthrough() {
+    return settings.navigationMode && settings.navigationProfileId === RemapadNavigationMode.GAMEPAD_PASSTHROUGH.profileId;
+  }
+
+  function isSiteActive() {
+    return isSiteEnabled() && !isGamepadPassthrough();
   }
 
   let checkedMappingMigration = false;
@@ -228,7 +236,10 @@
       // A storage event can supersede the initial read before it completes.
       const firstLoad = !initialized;
       initialized = true;
-      if (isSiteActive()) {
+      if (isSiteEnabled() && isGamepadPassthrough()) {
+        removeHUD(false);
+        setupGamepadPolling();
+      } else if (isSiteActive()) {
         setupActivePageListeners();
         setupGamepadPolling();
         document.dispatchEvent(new CustomEvent('remapad:activate'));
@@ -401,7 +412,7 @@
   }
 
   function processGamepad(gp) {
-    if (!isSiteActive()) return;
+    if (!isSiteEnabled()) return;
     if (settings.navigationMode && (!document.hasFocus() || document.hidden)) {
       resetModeInput();
       return;
@@ -510,6 +521,9 @@
         switchNavigationProfile(result.direction);
         return;
       }
+      // The game receives all inputs directly. Only held Profile Shortcuts
+      // above may trigger Remapad while this profile is selected.
+      if (isGamepadPassthrough()) return;
       // FC30/NES30 directions are axis controls outside shortcuts.
       result.actions.forEach(id => { if (layout !== 'retro8bitdo' || id < 12) onButtonPress(id); });
       result.releases.forEach(id => { if (layout !== 'retro8bitdo' || id < 12) onButtonRelease(id); });
@@ -1497,6 +1511,7 @@
 
     keyboardOpenTarget = el;
     resolveKeyboardLayout().then(layoutId => {
+      if (keyboardOpenTarget !== el || !isKeyboardContextActive()) return;
       const glyphs = GLYPHS[resolveIconStyle()] || GLYPHS.playstation;
       const shortcutGlyphs = {
         confirm: glyphs['2'],
@@ -1701,9 +1716,9 @@
     activePageListenersAttached = false;
   }
 
-  // Central cleanup path called on disabled or unmapped paths. It closes all
-  // transient UI, stops observers and polling, removes listeners and styles,
-  // clears controller state, and tells the MAIN-world shim to restore APIs.
+  // Passthrough keeps shortcut polling. Clearing the active flag lets the
+  // page read native pads and receive connection events, including through
+  // listeners registered before switching profiles.
   function removeHUD(stopPolling = true) {
     autoplayService.silenceActivation();
     tutorialController?.close({ remember: false });
@@ -1715,14 +1730,13 @@
     keyboardOpenTarget = null;
     removeActivePageListeners();
     document.documentElement.removeAttribute('data-remapad-active');
-    document.dispatchEvent(new CustomEvent('remapad:deactivate'));
+    document.dispatchEvent(new CustomEvent(stopPolling ? 'remapad:deactivate' : 'remapad:passthrough'));
+    resetNavigationState();
     cursorController?.remove();
     hudController?.remove();
     overlayStyles.remove();
     document.getElementById('remapad-autoplay-warning')?.remove();
     if (stopPolling) stopGamepadPolling();
-    controllerFocusedElement?.classList.remove('remapad-controller-focus');
-    controllerFocusedElement = null;
   }
 
   function switchNavigationProfile(direction) {
@@ -1753,9 +1767,9 @@
   }
 
   function showRuntimeError(error) {
-    if (!isSiteActive()) return;
+    if (!isSiteEnabled()) return;
     let status = document.getElementById('remapad-runtime-status');
-    if (!status) { status = document.createElement('div'); status.id = 'remapad-runtime-status'; status.setAttribute('role', 'status'); status.style.cssText = 'position:fixed;bottom:90px;left:20px;z-index:2147483647;background:#222;color:white;padding:12px;border-radius:8px'; document.documentElement.append(status); }
+    if (!status) { status = document.createElement('div'); status.id = 'remapad-runtime-status'; status.setAttribute('role', 'status'); status.style.cssText = 'position:fixed;bottom:90px;left:20px;z-index:2147483647;background:#222;color:white;padding:12px;border-radius:8px;pointer-events:none'; document.documentElement.append(status); }
     status.textContent = error?.message || String(error);
     setTimeout(() => status.remove(), 6000);
   }
@@ -1769,7 +1783,15 @@
 
   document.addEventListener('remapad:runtime-error', event => showRuntimeError(event.detail));
   api.runtime.onMessage.addListener((message, _sender, respond) => {
-    if (message?.type === 'GET_REMAPAD_STATUS') { respond({ active: isSiteActive() }); return false; }
+    if (message?.type === 'GET_REMAPAD_STATUS') {
+      const active = isSiteEnabled();
+      respond({
+        active,
+        gamepadPassthrough: active && isGamepadPassthrough(),
+        profileCount: settings.navigationMode ? settings.navigationProfileSet.profiles.length : 0
+      });
+      return false;
+    }
     if (message?.type !== 'REMAPAD_RUNTIME_STATUS') return;
     if (!message.active) deactivatePage();
     else init();
