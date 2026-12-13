@@ -438,21 +438,19 @@
       }
     }
 
-    // Buttons and HAT switch D-Pad axes
-    const b12 = gp.buttons[12] ? Boolean(gp.buttons[12].pressed) : false;
-    const b13 = gp.buttons[13] ? Boolean(gp.buttons[13].pressed) : false;
-    const b14 = gp.buttons[14] ? Boolean(gp.buttons[14].pressed) : false;
-    const b15 = gp.buttons[15] ? Boolean(gp.buttons[15].pressed) : false;
+    let dpadUp = Boolean(gp.buttons[12]?.pressed);
+    let dpadDown = Boolean(gp.buttons[13]?.pressed);
+    let dpadLeft = Boolean(gp.buttons[14]?.pressed);
+    let dpadRight = Boolean(gp.buttons[15]?.pressed);
 
-    let dpadLeft = b14;
-    let dpadRight = b15;
-    let dpadUp = b12;
-    let dpadDown = b13;
-
-    // Standard-mapped controllers expose the D-pad as buttons 12–15. Only
-    // DragonRise/N64 adapters use the explicit fallback pair below; scanning
-    // arbitrary axes would incorrectly turn stick movement into D-pad input.
-    if (gp.mapping !== 'standard' && controllerStyle.detect(gp.id) === 'n64') {
+    // The original FC30/NES30 reports directions on axes 0 and 1. Feed them
+    // through the normal press transitions only while the tutorial is open.
+    // Navigation Mode already samples these axes for shortcuts below.
+    if (!settings.navigationMode && gp.mapping !== 'standard' &&
+        activeControllerStyle === 'retro8bitdo' && tutorialController?.isVisible()) {
+      const buttons = RemapadNavigationMode.sampleShortcutButtons(gp, activeControllerStyle);
+      [dpadUp, dpadDown, dpadLeft, dpadRight] = buttons.slice(12);
+    } else if (gp.mapping !== 'standard' && activeControllerStyle === 'n64') {
       const axes = gp.axes || [];
       const rawHorizontalAxis = axes.length >= 6 ? axes[5] : axes.length >= 4 ? axes[2] : 0;
       const rawVerticalAxis = axes.length >= 6 ? axes[4] : axes.length >= 4 ? axes[3] : 0;
@@ -526,9 +524,10 @@
       // The game receives all inputs directly. Only held Profile Shortcuts
       // above may trigger Remapad while this profile is selected.
       if (isGamepadPassthrough()) return;
-      // FC30/NES30 directions are axis controls outside shortcuts.
-      result.actions.forEach(id => { if (layout !== 'retro8bitdo' || id < 12) onButtonPress(id); });
-      result.releases.forEach(id => { if (layout !== 'retro8bitdo' || id < 12) onButtonRelease(id); });
+      // Outside the tutorial, FC30/NES30 directions remain stick controls.
+      const useDpadButtons = layout !== 'retro8bitdo' || tutorialController?.isVisible();
+      result.actions.forEach(id => { if (useDpadButtons || id < 12) onButtonPress(id); });
+      result.releases.forEach(id => { if (useDpadButtons || id < 12) onButtonRelease(id); });
       if (modeSwitchPending || modeNeutral) return;
       bufferedStick = RemapadNavigationMode.bufferedDpadStick(gp, layout, shortcutButtons, chordDetector);
     }

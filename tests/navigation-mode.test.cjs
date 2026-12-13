@@ -563,6 +563,68 @@ test('content input gate blocks actions and stick continuation while swap or neu
   assert.equal(context.continued, true); assert.equal(context.sampled, 0);
 });
 
+test('FC30/NES30 axes send one D-pad press per direction to the website tutorial only', async () => {
+  for (const navigationMode of [false, true]) {
+    const pad = {
+      id: navigationMode ? '8BitDo NES30 GamePad' : '1235-ab11 FC30', mapping: '', connected: true,
+      index: 0, axes: [0, 0], buttons: Array.from({ length: 12 }, () => ({ pressed: false }))
+    };
+    let poll, now = 0, visible = true;
+    const presses = [], cursor = [];
+    const navigation = schema();
+    const settings = {
+      navigationMode, globalEnabled: true, enabledSites: {}, navigationProfileSet: navigation.createProfileSet(),
+      navSettings: { enabled: true, leftStick: { enabled: true, mode: 'cursor' } }
+    };
+    const moduleFor = instance => ({ create: () => instance });
+    const context = vm.createContext({
+      RemapadNavigationMode: navigation, navigator: { getGamepads: () => [pad] },
+      location: new URL('https://test.example/'), performance: { now: () => now },
+      setInterval(fn) { poll = fn; return 1; }, addEventListener() {}, CustomEvent: Event,
+      document: { hasFocus: () => true, addEventListener() {}, dispatchEvent() {}, documentElement: { setAttribute() {} } },
+      chrome: { storage: { onChanged: { addListener() {} } }, runtime: { onMessage: { addListener() {} } } },
+      RemapadCS: {
+        SettingsStore: moduleFor({ load: async () => ({ isMapped: true }), getSettings: () => settings, getActiveProfile: () => ({}) }),
+        OverlayStyles: moduleFor({}), NavigationController: moduleFor({}),
+        HudController: moduleFor({ update() {}, isVisible: () => false, handleButtonPress: assert.fail }),
+        CursorController: moduleFor({ hide() {}, update(stick, x, y) { cursor.push([stick, x, y]); } }),
+        TutorialController: moduleFor({
+          showIfNeeded: async () => {}, isVisible: () => visible,
+          handleButtonPress(id) { if (visible) presses.push(id); return visible; }
+        }),
+        AutoplayService: moduleFor({ checkAutoplayPolicy: async () => ({ mediaelement: 'allowed' }) })
+      }
+    });
+    context.window = context;
+    vm.runInContext(collections, context);
+    for (const file of ['modules/constants.js', 'modules/utils.js', 'modules/controller-style.js', 'content_script.js']) {
+      vm.runInContext(fs.readFileSync(path.join(root, 'content', file), 'utf8'), context, { filename: file });
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    function sample(x, y) {
+      pad.axes = [x, y];
+      now += 50;
+      poll();
+    }
+    for (const [x, y] of [[0, -1], [0, 1], [-1, 0], [1, 0], [0, 1]]) {
+      sample(x, y);
+      sample(x, y);
+      sample(0, 0);
+    }
+    assert.deepEqual(presses, [12, 13, 14, 15, 13], pad.id);
+    assert.deepEqual(cursor, []);
+    sample(0.2, 0.2);
+    pad.mapping = 'standard';
+    sample(1, -1);
+    sample(0, 0);
+    assert.equal(presses.length, 5, 'standard sticks and small axis values are not D-pad presses');
+    pad.mapping = '';
+    visible = false;
+    sample(0, -1);
+    assert.deepEqual(cursor.at(-1), ['left', 0, -1]);
+  }
+});
+
 test('Passthrough hands the pad to the page, polls only shortcuts, and waits for release on return', async () => {
   const b = await background();
   await b.request({ type: 'SET_NAVIGATION_MODE', enabled: true });

@@ -138,8 +138,10 @@ in this browser profile. Muting keeps your preset and volume. Use **Preview**
 in Settings to try a sound while muted.
 
 In the website tutorial, use D-pad ↑ or ↓ to choose a sound. Press **X** on
-Xbox, **□** on PlayStation, or **Y** on Nintendo to preview it at the current
-volume without leaving the step. The popup shows the button for your layout.
+Xbox or the original 8BitDo FC30/NES30, **□** on PlayStation, or **Y** on
+Nintendo to preview it at the current volume without leaving the step.
+On the FC30/NES30, the D-pad also moves between steps and setup choices.
+When the tutorial closes, it resumes its usual left-stick behavior.
 
 The website tutorial and Settings tour each remember when you finish or skip
 them. You can restart either under **Miscellaneous Options → Tutorial**.
