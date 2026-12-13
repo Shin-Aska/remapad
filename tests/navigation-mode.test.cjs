@@ -174,6 +174,12 @@ async function background(options = {}) {
   const permissionEvents = { added: null, removed: null, connect: null };
   const api={runtime:{id:'extension',getURL:p=>'chrome-extension://extension/'+p,onMessage:{addListener:fn=>listeners.push(fn)},onConnect:{addListener:fn=>permissionEvents.connect=fn},onStartup:event,onInstalled:event},storage:{local:{get:async keys=>keys===null?{...data}:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(k=>[k,data[k]])),set:async value=>Object.assign(data,value)},onChanged:{addListener:fn=>storageEvents.push(fn)}},permissions:{getAll:async()=>({origins:[...grants]}),contains:async q=>q.origins?q.origins.every(p=>grants.has(p)):false,remove:async q=>{if(options.removeFails)return false;removed.push(...q.origins);q.origins.forEach(p=>grants.delete(p));if(options.chromeSubsetRemoval && q.origins.includes('*://*/*'))grants.delete('*://example.com/*');return true;},onAdded:{addListener:fn=>permissionEvents.added=fn},onRemoved:{addListener:fn=>permissionEvents.removed=fn}},scripting:{getRegisteredContentScripts:async()=>[],registerContentScripts:async scripts=>registrations.push(scripts),unregisterContentScripts:async()=>{}},tabs:{get:async id=>({id,url:options.ownerTabLive && id === 20?'chrome-extension://extension/options/options.html':options.sourceUrl || 'https://example.com/',active:true,windowId:1}),query:async()=>options.redactedTabs?[{id:7}]:[],sendMessage:async(id,message)=>notifications.push({id,message}),onRemoved:event}};
   const popupWindows = [];
+  if (options.session) {
+    api.storage.session = {
+      get: async key => ({ [key]: options.session[key] }),
+      set: async values => Object.assign(options.session, values)
+    };
+  }
   const closedTabs = [];
   const activatedTabs = [];
   const createdTabs = [];
@@ -211,6 +217,39 @@ async function background(options = {}) {
   };
   return {data,grants,removed,request,notifications,permissionEvents,flush,connect,popupWindows,closedTabs,activatedTabs,createdTabs,registrations,storageEvents};
 }
+test('Navigation Mode claims one playback notice per site across tabs and worker restarts', async () => {
+  const tabs = [
+    { id: 7, url: 'https://example.com/video' },
+    { id: 8, url: 'https://www.example.com/other' },
+    { id: 9, url: 'https://another.example/watch' }
+  ];
+  const options = { tabs, session: {}, data: { navigationModeEnabled: true } };
+  const message = { type: 'CLAIM_NAVIGATION_AUTOPLAY_WARNING' };
+  const sender = tab => ({ id: 'extension', frameId: 0, url: tab.url, tab });
+  const first = await background(options);
+  const results = await Promise.all(tabs.map(tab => first.request(message, sender(tab))));
+  assert.deepEqual(results.map(result => result.show), [true, false, true]);
+  const resumed = await background(options);
+  assert.equal((await resumed.request(message, sender(tabs[0]))).show, false);
+  const restarted = await background({ ...options, session: {} });
+  assert.equal((await restarted.request(message, sender(tabs[0]))).show, true);
+  const fallback = await background({ ...options, session: undefined });
+  assert.equal((await fallback.request(message, sender(tabs[0]))).show, true);
+  assert.equal((await fallback.request(message, sender(tabs[1]))).show, false);
+});
+
+test('inactive or invalid senders cannot claim the playback notice', async () => {
+  const session = {};
+  const b = await background({ session });
+  const message = { type: 'CLAIM_NAVIGATION_AUTOPLAY_WARNING' };
+  const sender = { id: 'extension', frameId: 0, url: 'https://example.com/', tab: { id: 7 } };
+  assert.equal((await b.request(message, sender)).show, false);
+  b.data.navigationModeEnabled = true;
+  assert.equal((await b.request(message, { ...sender, frameId: 1 })).show, false);
+  assert.equal((await b.request(message, { ...sender, url: 'https://other.example/' })).show, false);
+  assert.deepEqual(session, {});
+});
+
 test('enable seeds independently and off removes only newly acquired broad grant',async()=>{
   const b=await background();const standard=JSON.stringify(b.data.websiteMappings);
   assert.equal((await b.request({type:'SET_NAVIGATION_MODE',enabled:true,acquiredBroad:true})).success,true);

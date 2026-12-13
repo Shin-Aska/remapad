@@ -9,7 +9,7 @@
 (function (global) {
   'use strict';
 
-  function create({ utils, constants, messagingClient }) {
+  function create({ utils, constants, messagingClient, onPlaybackBlocked }) {
     const {
       dispatchKeyEvent,
       isVisibleElement,
@@ -98,15 +98,6 @@
         const rect = v.getBoundingClientRect();
         return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
       }) || allVideos[0] || null;
-    }
-
-    function toggleVideoPlay(video) {
-      if (!video) return;
-      if (video.paused || video.ended) {
-        video.play().catch(() => {});
-      } else {
-        video.pause();
-      }
     }
 
     function getFullscreenElement() {
@@ -237,22 +228,18 @@
       element.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
-    function toggleMediaElement(element) {
+    async function toggleMediaElement(element) {
       if (typeof element.play !== 'function' || typeof element.pause !== 'function') {
         console.warn('[Remapad CS] DOM toggle-media target must be an audio or video element:', element);
         return;
       }
 
-      if (element.paused) {
+      if (element.paused || element.ended) {
         try {
-          const playResult = element.play();
-          if (playResult && typeof playResult.catch === 'function') {
-            playResult.catch(error => {
-              console.warn('[Remapad CS] Unable to play media element:', error);
-            });
-          }
+          await element.play();
         } catch (error) {
-          console.warn('[Remapad CS] Unable to play media element:', error);
+          if (error?.name === 'NotAllowedError') onPlaybackBlocked?.();
+          else console.warn('[Remapad CS] Unable to play media element:', error);
         }
       } else {
         element.pause();
@@ -346,7 +333,6 @@
       ensureWindowFocus,
       simulateClickAt,
       findVideoUnderPoint,
-      toggleVideoPlay,
       getFullscreenElement,
       getPrimaryVideo,
       getFullscreenTarget,

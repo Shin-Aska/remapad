@@ -119,8 +119,14 @@ volume without leaving the step. The popup shows the button for your layout.
 
 The website tutorial and Settings tour each remember when you finish or skip
 them. You can restart either under **Miscellaneous Options → Tutorial**.
-An autoplay warning describes a browser playback restriction. Dismiss it with
-**×**, or wait seven seconds. A new page can show its own warning.
+
+In **Browser Navigation Mode**, opening a page never triggers an autoplay
+warning. If the browser blocks a controller playback attempt, a small notice
+appears for four seconds, at most once per site per browser session. You can
+check **Autoplay Status** in the Remapad popup at any time.
+
+With **Control mapped websites** selected, a restricted site can still show
+the full warning when a page loads. Dismiss it with **×** or wait seven seconds.
 
 See [notification testing and alert behavior](docs/notification-preferences.md)
 for the upgrade and multi-tab checks.
@@ -236,11 +242,11 @@ details, see [docs/architecture.md](docs/architecture.md).
 5. Test on a real site.
 6. Run the full three-browser build before submitting.
 
-Run the focused Navigation Mode regression tests with an existing Node.js
+Run the regression tests with an existing Node.js
 installation:
 
 ```bash
-node tests/navigation-mode.test.cjs
+node --test tests/*.test.cjs
 ```
 
 These narrow automated checks do not replace browser and physical-controller

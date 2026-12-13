@@ -2,9 +2,8 @@
  * Remapad — Autoplay Policy Probe
  * MV3-compatible classic script; exposed via window.RemapadCS.AutoplayService.
  * Probes native autoplay restrictions and supplements them with a tiny
- * in-memory WAV probe. Can show at most one blocked-policy warning, including
- * during proactive initialization; later checkAutoplayAndWarn attempts call
- * playFn and remain subject to browser policy.
+ * in-memory WAV probe. Mapped sites can warn proactively. Browser Navigation
+ * Mode only shows a compact notice after the browser rejects playback.
  */
 
 (function (global) {
@@ -171,6 +170,9 @@
 
     async function checkAutoplayAndWarn(playFn, injectOverlayStyles) {
       const status = await checkAutoplayPolicy();
+      // A mapped-site cursor click can still be waiting for the probe when
+      // the user switches modes. Drop that stale click and its warning.
+      if (getSettings().navigationMode) return;
       const blocked = status.mediaelement !== 'allowed';
       console.log('[Remapad] checkAutoplayAndWarn blocked:', blocked, status);
 
@@ -200,7 +202,7 @@
       return { title: 'Autoplay restricted', message: 'Autoplay is restricted on this site. Some video controls may require a real click. Remapad cannot override autoplay permissions. Enable autoplay for this site in your browser settings for full controller playback.' };
     }
 
-    function showAutoplayWarning({ title, message }, injectOverlayStyles) {
+    function showAutoplayWarning({ title, message, compact = false }, injectOverlayStyles) {
       autoplayWarningShown = true;
       if (typeof injectOverlayStyles === 'function') injectOverlayStyles();
       const id = 'remapad-autoplay-warning';
@@ -210,7 +212,8 @@
       el = document.createElement('div');
       el.id = id;
       el.className = 'remapad-autoplay-warning';
-      el.setAttribute('role', 'alert');
+      if (compact) el.classList.add('remapad-autoplay-warning--compact');
+      el.setAttribute('role', compact ? 'status' : 'alert');
 
       RemapadDOM.replaceStaticChildren(el, `
         <div class="remapad-autoplay-warning__inner">
@@ -223,7 +226,7 @@
       `);
       const warningText = el.querySelector('.remapad-autoplay-warning__text');
       warningText.querySelector('strong').textContent = title;
-      warningText.append(document.createTextNode(` — ${message}`));
+      warningText.append(document.createTextNode(compact ? message : ` — ${message}`));
       document.body.appendChild(el);
 
       el.querySelector('.remapad-autoplay-warning__close').addEventListener('click', () => {
@@ -239,7 +242,7 @@
           el.classList.remove('visible');
           setTimeout(() => el.remove(), 350);
         }
-      }, 7000);
+      }, compact ? 4000 : 7000);
     }
 
     function getStatus() { return autoplayStatus; }

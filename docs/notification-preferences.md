@@ -40,11 +40,21 @@ playback volume. **Preview** in Settings plays the chosen sound on request.
 | Website tutorial | Once per tutorial version across all mapped sites, or after a reset. A current or newer legacy per-site completion counts globally. |
 | Settings tour | Once per Settings tour version, or after its own reset. |
 | Activation chime | On a new active document when enabled, subject to browser playback policy. Tab switches and storage updates do not replay it. |
-| Autoplay warning | At most once per document. The close button and seven-second timeout dismiss that page's warning. There is no persistent warning switch. |
+| Mapped-site autoplay warning | At most once per document. Dismiss it with the close button or wait seven seconds. |
+| Browser Navigation Mode playback notice | Only when the browser denies a controller playback attempt. The four-second notice appears at most once per site per browser session, including across tabs and reloads. |
 | Mapping migration offers | Each eligible offer is handled once. See [Browser Navigation Mode](../README.md#browser-navigation-mode). |
 | Save messages and runtime errors | Temporary feedback for a specific action. Repeating the action can produce another message. |
 
 ## Validation
+
+In Browser Navigation Mode, check that loading a restricted page and opening
+the popup leave the page clear. Test Play/Pause, a direct video click with the
+virtual cursor and a custom **Play / pause media** action. Only a `NotAllowedError`
+from the requested playback should trigger a notice. Pausing, successful muted
+playback and interrupted playback stay quiet. After a denial, try again in a
+second tab on the same site, then on a different site. Only the new site should
+show a notice. Remapad keeps the hostname in extension session storage for this
+check and does not save it in settings.
 
 Tests used clean profiles on Windows, local pages served under a mapped host
 and builds from the 1.0.4 and 1.0.5 tags. Firefox Developer Edition 162.0
@@ -60,4 +70,4 @@ fixtures. The browser checks used headless sessions. Automated tests inspect
 the audio data, mute flag and playback volume. No physical audio output or
 controller was required for these checks.
 
-Run the regression suite with `node --test tests/notification-preferences.test.cjs`.
+Run the regression suite with `node --test tests/*.test.cjs`.

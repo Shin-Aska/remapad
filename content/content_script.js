@@ -68,7 +68,7 @@
   const currentHostname = location.hostname.replace(/^www\./, '');
   const settingsStore = CS.SettingsStore?.create({ api, constants: CS.Constants, hostname: currentHostname, pageUrl: location.href });
   const sitePolicy = CS.SitePolicy?.create({ constants: CS.Constants, hostname: currentHostname });
-  const domSimulator = CS.DomSimulator?.create({ utils: CS.Utils, constants: CS.Constants, messagingClient });
+  const domSimulator = CS.DomSimulator?.create({ utils: CS.Utils, constants: CS.Constants, messagingClient, onPlaybackBlocked });
   const overlayStyles = CS.OverlayStyles.create();
   const autoplayService = CS.AutoplayService?.create({ utils: CS.Utils, getSettings: () => settings });
   const modalFocusManager = CS.ModalFocusManager?.create({ utils: CS.Utils });
@@ -236,7 +236,7 @@
         hudController.update();
         const tutorialCheck = tutorialController.showIfNeeded();
         tutorialCheck.then(maybeOfferMappingMigration);
-        if (firstLoad) showAutoplayWarningIfBlocked(tutorialCheck);
+        if (firstLoad) checkInitialAutoplay(tutorialCheck);
       } else {
         removeHUD(true);
       }
@@ -245,14 +245,38 @@
     }
   }
 
-  async function showAutoplayWarningIfBlocked(tutorialCheck) {
+  async function checkInitialAutoplay(tutorialCheck) {
+    // Both modes use the probe for the popup and the optional activation sound.
+    // Only mapped-site mode reports a restriction before an actual play attempt.
+    const navigationMode = settings.navigationMode;
     const [status] = await Promise.all([autoplayService.checkAutoplayPolicy(), tutorialCheck]);
-    // The banner can cover Skip. During onboarding leave it for the first
-    // blocked playback attempt, which uses the same cached policy result.
-    if (!isSiteActive() || tutorialController.isVisible()) return;
+    if (navigationMode || settings.navigationMode || !isSiteActive() || tutorialController.isVisible()) return;
     if (status.mediaelement !== 'allowed' && !autoplayService.isWarningShown()) {
       autoplayService.showAutoplayWarning(autoplayService.formatAutoplayWarning(status), overlayStyles.inject);
     }
+  }
+
+  let requestedPlaybackNotice = false;
+  function canShowPlaybackNotice() {
+    return settings.navigationMode && isSiteActive() && !document.hidden && !tutorialController.isVisible();
+  }
+
+  async function onPlaybackBlocked() {
+    if (requestedPlaybackNotice || !canShowPlaybackNotice()) return;
+    requestedPlaybackNotice = true;
+    let result;
+    try {
+      result = await api.runtime.sendMessage({ type: 'CLAIM_NAVIGATION_AUTOPLAY_WARNING' });
+    } catch (_) {
+      requestedPlaybackNotice = false;
+      return;
+    }
+    if (!result?.show || !canShowPlaybackNotice()) return;
+    autoplayService.showAutoplayWarning({
+      title: 'Playback blocked',
+      message: 'Click Play on the page, then try again.',
+      compact: true
+    }, overlayStyles.inject);
   }
 
   // Storage changes from the options page / popup re-run init(). Existing
@@ -994,8 +1018,7 @@
       }
       case 'toggle_play': {
         if (video) {
-          if (video.paused) video.play();
-          else video.pause();
+          domSimulator.toggleMediaElement(video);
         } else {
           dispatchKeyEvent(document.body, ' ', 'Space');
         }
@@ -1547,12 +1570,20 @@
     if (mode === 'click' || mode === 'both') {
       if (maybeOpenKeyboard(el, x, y)) return;
     }
+    // A page may handle the simulated click itself. In Navigation Mode, never
+    // toggle an unrelated video just because it is the only one on the page.
+    const videoTarget = settings.navigationMode && el instanceof HTMLVideoElement;
+    const wasPaused = videoTarget && el.paused;
     domSimulator.ensureWindowFocus();
     domSimulator.simulateClickAt(el, x, y);
     simulateKeyboardActivate(el);
+    if (settings.navigationMode) {
+      if (videoTarget && el.paused === wasPaused) domSimulator.toggleMediaElement(el);
+      return;
+    }
     const video = domSimulator.findVideoUnderPoint(x, y, cursorController.getElements());
     if (video) {
-      autoplayService.checkAutoplayAndWarn(() => domSimulator.toggleVideoPlay(video), overlayStyles.inject);
+      autoplayService.checkAutoplayAndWarn(() => domSimulator.toggleMediaElement(video), overlayStyles.inject);
     }
   }
 

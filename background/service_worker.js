@@ -477,6 +477,25 @@ async function getNavigationStatus(sender) {
   const navigationMode = active && data.navigationModeEnabled === true && await api.permissions.contains({ origins: [RemapadNavigationMode.BROAD_ORIGIN] });
   return { active, navigationMode };
 }
+
+// Serialize claims across tabs. Session storage survives worker suspension
+// without writing a list of sites to persistent settings.
+const autoplayWarningsWithoutSessionStorage = new Set();
+async function claimNavigationAutoplayWarning(sender) {
+  if (!(await getNavigationStatus(sender)).navigationMode) return { show: false };
+  const hostname = normalizeMappedHostname(new URL(sender.url || sender.tab.url).hostname);
+  const key = 'navigationAutoplayWarning:' + (sender.tab.incognito ? 'private:' : 'regular:') + hostname;
+  if (api.storage.session) {
+    const session = await api.storage.session.get(key);
+    if (session[key]) return { show: false };
+    await api.storage.session.set({ [key]: true });
+  } else {
+    if (autoplayWarningsWithoutSessionStorage.has(key)) return { show: false };
+    autoplayWarningsWithoutSessionStorage.add(key);
+  }
+  return { show: true };
+}
+
 async function reconcileLoadedTabs() {
   const tabs = await api.tabs.query({});
   await Promise.all(tabs.map(async tab => {
@@ -913,6 +932,8 @@ api.runtime.onMessage.addListener((message, sender, respond) => {
   let work;
   if (message?.type === 'GET_BROWSE_CONTEXT') {
     work = getBrowseContext(sender);
+  } else if (message?.type === 'CLAIM_NAVIGATION_AUTOPLAY_WARNING') {
+    work = queueNavigationWrite(() => claimNavigationAutoplayWarning(sender));
   } else if (message?.type === 'OFFER_MAPPING_MIGRATION_ON_SITE' || message?.type === 'OFFER_NEXT_TAB_MIGRATION_ON_SITE') {
     work = queueNavigationWrite(() => offerMappingMigrationOnSite(sender));
   } else if (message?.type === 'OPEN_NAVIGATION_MODE_SETUP') {

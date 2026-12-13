@@ -199,6 +199,15 @@ test('a mute during source loading or playback silences an opted-in chime', asyn
   }
 });
 
+test('a pending mapped-site click cannot trigger playback after switching to Navigation Mode', async () => {
+  const settings = { navigationMode: false };
+  const { service } = probe(settings, assert.fail);
+  const pending = service.checkAutoplayAndWarn(assert.fail, assert.fail);
+  settings.navigationMode = true;
+  await pending;
+  assert.equal(service.isWarningShown(), false);
+});
+
 function tutorialFixture(iconStyle = 'xbox') {
   const elements = new Map();
   const windowCapture = new Map();
@@ -437,4 +446,111 @@ test('a superseded startup probes once and waits for the tutorial before showing
     assert.equal(probes, 1);
     assert.equal(warnings, onboarding ? 0 : 1);
   }
+});
+
+async function navigationPlayback({ show = true, policy = 'allowed-muted' } = {}) {
+  class Video {
+    paused = true;
+    attempts = 0;
+    click() {}
+    dispatchEvent() {}
+    play() {
+      this.attempts++;
+      if (this.error) return Promise.reject({ name: this.error });
+      this.paused = false;
+    }
+    pause() { this.paused = true; }
+  }
+  const video = new Video();
+  const audio = new Video();
+  const warnings = [];
+  const requests = [];
+  let executeAction, click;
+  const autoplay = {
+    checkAutoplayPolicy: async () => ({ mediaelement: policy }),
+    isWarningShown: () => warnings.length > 0,
+    formatAutoplayWarning: () => ({ title: 'Policy warning' }),
+    showAutoplayWarning: notice => warnings.push(notice)
+  };
+  const document = {
+    documentElement: { setAttribute() {} }, addEventListener() {}, dispatchEvent() {},
+    querySelector: selector => selector === '#audio' ? audio : video
+  };
+  load([
+    'shared/navigation-mode.js', 'shared/site-exclusions.js', 'content/modules/constants.js',
+    'content/modules/settings-store.js', 'content/modules/dom-simulator.js', 'content/content_script.js'
+  ], {
+    RemapadCS: {
+      HudController: { create({ callbacks }) { executeAction = callbacks.executeAction; return { update() {} }; } },
+      CursorController: { create({ callbacks }) { click = callbacks.activateElementAsClick; return {}; } },
+      OverlayStyles: { create: () => ({ inject() {} }) }, NavigationController: { create: () => ({}) },
+      TutorialController: { create: () => ({ showIfNeeded: async () => {}, isVisible: () => false }) },
+      AutoplayService: { create: () => autoplay }
+    },
+    chrome: {
+      storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } },
+      runtime: {
+        onMessage: { addListener() {} },
+        async sendMessage({ type }) {
+          requests.push(type);
+          if (type === 'GET_NAVIGATION_STATUS') return { active: true, navigationMode: true };
+          if (type === 'GET_NAVIGATION_PROFILE') {
+            const profile = { profileId: 1, name: 'Standard', bindings: {} };
+            return { success: true, profile, profileId: 1, profileSet: { profiles: [profile] } };
+          }
+          if (type === 'CLAIM_NAVIGATION_AUTOPLAY_WARNING') return { show };
+        }
+      }
+    },
+    location: new URL('https://test.example/'), URL, navigator: {}, addEventListener() {}, document,
+    HTMLVideoElement: Video, CustomEvent: class {}, MouseEvent: class {}, KeyboardEvent: class {}, setInterval() {}
+  });
+  await flush();
+  return { video, audio, executeAction, click, warnings, requests };
+}
+
+test('Navigation Mode ignores a muted-only policy, unrelated clicks, successful playback, pauses and non-policy errors', async () => {
+  const { video, executeAction, click, warnings, requests } = await navigationPlayback();
+  click({ click() {}, dispatchEvent() {} }, 0, 0);
+  assert.equal(video.attempts, 0);
+  video.click = () => { video.paused = false; };
+  click(video, 0, 0);
+  assert.equal(video.paused, false, 'keep playback started by the site click handler');
+  video.pause();
+  executeAction('toggle_play');
+  assert.equal(video.paused, false);
+  executeAction('toggle_play');
+  assert.equal(video.paused, true);
+  video.error = 'AbortError';
+  executeAction('toggle_play');
+  await flush();
+  assert.equal(video.attempts, 2);
+  assert.deepEqual(warnings, []);
+  assert.equal(requests.includes('CLAIM_NAVIGATION_AUTOPLAY_WARNING'), false);
+});
+
+test('Navigation Mode tries playback even on retries and warns only for a real permission failure', async () => {
+  for (const source of ['toggle_play', 'cursor', 'toggle-media']) {
+    const { video, audio, executeAction, click, warnings, requests } = await navigationPlayback({ policy: 'allowed' });
+    const target = source === 'toggle-media' ? audio : video;
+    target.error = 'NotAllowedError';
+    const attempt = () => {
+      if (source === 'cursor') click(video, 0, 0);
+      else if (source === 'toggle-media') executeAction('dom_action:' + encodeURIComponent(JSON.stringify({ operation: source, selector: '#audio' })));
+      else executeAction(source);
+    };
+    attempt();
+    attempt();
+    await flush();
+    assert.equal(target.attempts, 2);
+    assert.equal(requests.filter(type => type === 'CLAIM_NAVIGATION_AUTOPLAY_WARNING').length, 1);
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].compact, true);
+  }
+  const { video, executeAction, warnings } = await navigationPlayback({ show: false });
+  video.error = 'NotAllowedError';
+  executeAction('toggle_play');
+  await flush();
+  assert.equal(video.attempts, 1);
+  assert.deepEqual(warnings, []);
 });

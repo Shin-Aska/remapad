@@ -907,6 +907,28 @@
       .remapad-autoplay-warning__close:hover {
         color: #fff !important;
       }
+      .remapad-autoplay-warning--compact {
+        inset: auto 16px 16px auto !important;
+        width: 324px !important;
+        transform: translateY(130%) !important;
+      }
+      .remapad-autoplay-warning--compact.visible {
+        transform: translateY(0) !important;
+        pointer-events: none !important;
+      }
+      .remapad-autoplay-warning--compact .remapad-autoplay-warning__inner {
+        border-left-color: #ffc857 !important;
+        padding: 12px !important;
+        gap: 10px !important;
+      }
+      .remapad-autoplay-warning--compact .remapad-autoplay-warning__icon {
+        color: #ffc857 !important;
+        width: 18px !important;
+        height: 18px !important;
+      }
+      .remapad-autoplay-warning--compact.visible .remapad-autoplay-warning__close {
+        pointer-events: auto !important;
+      }
     `;
       document.head.appendChild(styleElement);
     }
