@@ -1797,7 +1797,7 @@ body {
 
 .cnav-body {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: var(--space-sm);
   align-items: start;
 }
@@ -1815,10 +1815,64 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: clamp(180px, 100vh - 350px, 560px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+#collection-new-site-input {
+  min-width: 0;
+}
+
+.cnav-editor-header,
+.cnav-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cnav-editor-header {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.cnav-actions {
+  border-top: 1px solid rgba(255,255,255,0.06);
+  padding-top: 12px;
+}
+
+.cnav-actions button {
+  min-height: 36px;
+  padding: 8px 14px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cnav-actions .btn-secondary {
+  background: var(--surface-container-high);
+  border: 1px solid var(--outline-variant);
+  color: var(--on-surface);
+}
+
+.cnav-actions .btn-secondary:hover {
+  border-color: var(--primary);
+}
+
+.cnav-actions button[hidden] {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  .cnav-body { grid-template-columns: minmax(0, 1fr); }
+  .cnav-sidebar { position: static; }
+  .cnav-sites-list { max-height: 190px; }
 }
 
 .cnav-site-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
@@ -1840,6 +1894,9 @@ body {
 }
 .cnav-site-label {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   overflow: hidden;
 }
 .cnav-site-name {

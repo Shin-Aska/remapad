@@ -374,15 +374,9 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message && message.type === 'COUNT_SELECTORS') {
-    getActiveTab().then(tab => {
-      if (!tab?.id) {
-        sendResponse({ error: 'No active tab found.' });
-        return;
-      }
-      api.tabs.sendMessage(tab.id, message)
-        .then(res => sendResponse(res))
-        .catch(err => sendResponse({ success: false, error: err.message }));
-    });
+    testCollectionSelectors(message, sender)
+      .then(sendResponse)
+      .catch(error => sendResponse({ error: error.message }));
     return true;
   }
 
@@ -470,6 +464,23 @@ async function handleBrowserAction(action, sender) {
 async function getActiveTab() {
   const tabs = await api.tabs.query({ active: true, currentWindow: true });
   return tabs[0];
+}
+
+async function testCollectionSelectors(message, sender) {
+  const hostname = normalizeMappedHostname(message.hostname);
+  if (!isExtensionTabSender(sender, OPTIONS_PAGE) || !hostname) {
+    throw new Error('Choose a site in Collection Nav to test its selectors.');
+  }
+  // Settings is itself the active tab. Use the most recently viewed matching
+  // page in this window, without switching tabs or requesting any new access.
+  const tabs = await api.tabs.query({ windowId: sender.tab.windowId, url: getSiteOriginPatterns(hostname) });
+  const tab = tabs.filter(tab => tab.url && /^https?:/.test(tab.url) &&
+    normalizeMappedHostname(new URL(tab.url).hostname) === hostname)
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+  if (!tab) throw new Error(`Open ${hostname} in this window and allow Remapad access.`);
+  const result = await api.tabs.sendMessage(tab.id, message).catch(() => null);
+  if (!result) throw new Error(`Enable Remapad on ${hostname} and reload the page to test.`);
+  return result;
 }
 
 async function getNavigationStatus(sender) {

@@ -81,7 +81,7 @@
       panel: 'navigation',
       target: 'collection-grid',
       title: 'Collection Grid',
-      body: 'Tune row and item wrapping plus the geometry Remapad uses when moving between streaming-site collections.'
+      body: 'Tune how the controller moves between rows of cards and search results.'
     },
     {
       panel: 'collection',
@@ -93,13 +93,13 @@
       panel: 'collection',
       target: 'collection-sites',
       title: 'Collection Sites',
-      body: 'Choose an existing mapped site or add another hostname, then save all collection configurations together.'
+      body: 'Choose a preset or add a site. A preset only describes the page layout. Save & Map Site grants access to that site.'
     },
     {
       panel: 'collection',
       target: 'collection-editor',
       title: 'Collection Selector Editor',
-      body: 'Define and test container, item, search-trigger, and search-input selectors for the selected site.'
+      body: 'Open the site in another tab of this window, then test the selectors against its most recently viewed page.'
     },
     {
       panel: 'keyboard',

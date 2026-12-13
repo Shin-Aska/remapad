@@ -242,6 +242,26 @@ async function background(options = {}) {
   };
   return {data,grants,removed,request,notifications,permissionEvents,flush,connect,popupWindows,closedTabs,activatedTabs,createdTabs,registrations,storageEvents};
 }
+test('Collection Nav tests the latest matching tab in the Settings window only', async () => {
+  const tabs = [
+    { id: 7, windowId: 1, url: 'https://example.com/', lastAccessed: 10 },
+    { id: 8, windowId: 1, url: 'https://www.example.com/games', lastAccessed: 20 },
+    { id: 9, windowId: 1, url: 'https://other.example.com/', lastAccessed: 30 },
+    { id: 10, windowId: 2, url: 'https://example.com/', lastAccessed: 40 },
+    { id: 11, windowId: 1, url: 'chrome-extension://extension/options/options.html' }
+  ];
+  const b = await background({ tabs });
+  const sender = { id: 'extension', frameId: 0, url: tabs[4].url, tab: tabs[4] };
+  const message = { type: 'COUNT_SELECTORS', hostname: 'example.com', itemSelector: 'a' };
+  const tests = () => b.notifications.filter(entry => entry.message.type === 'COUNT_SELECTORS');
+  await b.request(message, sender);
+  assert.deepEqual(tests().map(entry => entry.id), [8]);
+  assert.match((await b.request({ ...message, hostname: 'missing.example' }, sender)).error, /Open/);
+  assert.ok((await b.request(message, { ...sender, url: tabs[0].url, tab: tabs[0] })).error);
+  assert.equal(tests().length, 1);
+  assert.equal(b.activatedTabs.length, 0);
+});
+
 test('Navigation Mode claims one playback notice per site across tabs and worker restarts', async () => {
   const tabs = [
     { id: 7, url: 'https://example.com/video' },

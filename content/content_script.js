@@ -1660,22 +1660,17 @@
     if (!isSiteActive()) return false;
 
     if (msg?.type === 'COUNT_SELECTORS') {
-      const { containerSelector, itemSelector, searchTriggerSelector, searchInputSelector } = msg;
+      if (msg.hostname !== currentHostname) return false;
+      const { searchTriggerSelector, searchInputSelector } = msg;
       let containerCount = 0;
       let itemCount = 0;
       let searchTriggerCount = 0;
       let searchInputCount = 0;
       let error = null;
       try {
-        const containers = containerSelector
-          ? Array.from(document.querySelectorAll(containerSelector))
-          : [];
-        containerCount = containers.filter(el => isVisibleElement(el)).length;
-        if (containerSelector && itemSelector) {
-          containers.forEach(c => {
-            itemCount += Array.from(c.querySelectorAll(itemSelector)).filter(el => isVisibleElement(el)).length;
-          });
-        }
+        const rows = navigationController.getCollectionRows(msg);
+        containerCount = rows.length;
+        itemCount = rows.reduce((count, row) => count + row.items.length, 0);
         if (searchTriggerSelector) {
           searchTriggerCount = Array.from(document.querySelectorAll(searchTriggerSelector))
             .filter(el => isVisibleElement(el)).length;

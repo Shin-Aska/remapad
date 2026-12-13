@@ -65,6 +65,29 @@ navigation, keyboard shortcuts, or direct DOM actions.
 - Auto-detected controller glyphs (PlayStation, Xbox, Nintendo) with manual override
 - Page-level gamepad isolation to prevent sites from double-handling input
 
+## Collection Nav
+
+In **Settings → Collection Nav**, choose a preset for RetroGames.cc, Google,
+YouTube, Twitch, Bing, DuckDuckGo, itch.io, the Steam Store, Netflix or Prime
+Video. Presets describe the page layout. They do not grant site access or
+change your button mappings.
+
+1. If the site is not mapped and Browser Navigation Mode is off, choose
+   **Save & Map Site**, allow access and reload the site.
+2. Under **Controller**, assign **Navigate Up**, **Navigate Down**,
+   **Navigate Left** and **Navigate Right** to the D-pad. Keep the **Auto**
+   navigation strategy. Use **Open Search** to focus the site's search box.
+3. Move between rows with up and down, then move between cards with left and
+   right. Use **Select / Click** to open the highlighted result. On RetroGames.cc,
+   switch to **Gamepad Passthrough** in Browser Navigation Mode to play.
+
+**Detect rows by card position** splits a wrapping grid or vertical list into
+rows. Leave it off for sites with one container per shelf. When no cards match,
+Auto falls back to spatial navigation. **Test on Open Tab** checks the most
+recently viewed tab for that site in the same window. You can edit the selectors
+or choose **Restore Preset**, then **Save**. To bring back a removed preset,
+add the domain again.
+
 ## Browse with Remapad
 
 Open **Browse with Remapad** from the popup or Navigation Guide. Use the side
