@@ -87,6 +87,7 @@
   let modeSwitchPending = false;
   let initGeneration = 0;
   let initQueue = Promise.resolve();
+  let initialized = false;
   let prevButtonStates = [];
   let axisTimers = {};
   let axisRepeatCounts = { left: 0, right: 0 };
@@ -136,13 +137,13 @@
 
   // ─── Initialisation ─────────────────────────────────────────────────────────
 
-  function init(isStorageUpdate = false) {
+  function init() {
     const generation = ++initGeneration;
-    initQueue = initQueue.catch(() => {}).then(() => initialise(isStorageUpdate, generation));
+    initQueue = initQueue.catch(() => {}).then(() => initialise(generation));
     return initQueue;
   }
 
-  async function initialise(isStorageUpdate, generation) {
+  async function initialise(generation) {
     if (generation !== initGeneration) return;
     try {
       // Settings and active profile are loaded asynchronously from extension
@@ -203,6 +204,7 @@
             getActiveProfile: getEffectiveProfile,
             getIconStyle: resolveIconStyle,
             getControllerStyle: () => activeControllerStyle,
+            showRuntimeError,
             isSiteActive
           }
         });
@@ -223,30 +225,32 @@
         });
       }
 
+      // A storage event can supersede the initial read before it completes.
+      const firstLoad = !initialized;
+      initialized = true;
       if (isSiteActive()) {
         setupActivePageListeners();
         setupGamepadPolling();
         document.dispatchEvent(new CustomEvent('remapad:activate'));
         document.documentElement.setAttribute('data-remapad-active', 'true');
         hudController.update();
-        tutorialController.showIfNeeded().then(maybeOfferMappingMigration);
+        const tutorialCheck = tutorialController.showIfNeeded();
+        tutorialCheck.then(maybeOfferMappingMigration);
+        if (firstLoad) showAutoplayWarningIfBlocked(tutorialCheck);
       } else {
         removeHUD(true);
-      }
-
-      if (!isStorageUpdate) {
-        showAutoplayWarningIfBlocked();
       }
     } catch (e) {
       console.warn('[Remapad CS] Init failed:', e);
     }
   }
 
-  async function showAutoplayWarningIfBlocked() {
-    if (!settings.globalEnabled || settings.enabledSites[currentHostname] === false) return;
-    if (!settingsStore.isMapped()) return;
-    const status = await autoplayService.checkAutoplayPolicy();
-    if (isSiteActive() && status.mediaelement !== 'allowed' && !autoplayService.isWarningShown()) {
+  async function showAutoplayWarningIfBlocked(tutorialCheck) {
+    const [status] = await Promise.all([autoplayService.checkAutoplayPolicy(), tutorialCheck]);
+    // The banner can cover Skip. During onboarding leave it for the first
+    // blocked playback attempt, which uses the same cached policy result.
+    if (!isSiteActive() || tutorialController.isVisible()) return;
+    if (status.mediaelement !== 'allowed' && !autoplayService.isWarningShown()) {
       autoplayService.showAutoplayWarning(autoplayService.formatAutoplayWarning(status), overlayStyles.inject);
     }
   }
@@ -255,12 +259,16 @@
   // controllers retain their instances while callback-backed state refreshes.
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
+    if ((changes.muteActivation && changes.muteActivation.newValue !== false) || changes.notificationVolume?.newValue === 0) {
+      autoplayService.silenceActivation();
+    }
+    tutorialController?.onStorageChanged(changes);
     const exclusionChange = changes[RemapadSiteExclusions.STORAGE_KEY];
     if (exclusionChange && RemapadSiteExclusions.isExcluded(location.href, exclusionChange.newValue)) {
       deactivatePage();
       return;
     }
-    init(true);
+    init();
   });
 
   // ─── Polling & Gamepad processing ───────────────────────────────────────────
@@ -1666,6 +1674,7 @@
   // transient UI, stops observers and polling, removes listeners and styles,
   // clears controller state, and tells the MAIN-world shim to restore APIs.
   function removeHUD(stopPolling = true) {
+    autoplayService.silenceActivation();
     tutorialController?.close({ remember: false });
     closeQuickMap();
     stopModalFocusObserver();
@@ -1692,7 +1701,7 @@
     api.runtime.sendMessage({ type: 'SWITCH_NAVIGATION_PROFILE', direction })
       .then(async response => {
         if (!response?.success) throw new Error(response?.error || 'Unable to switch profiles.');
-        await init(true);
+        await init();
         if (settings.navigationMode) showRuntimeError('Active profile: ' + settings.navigationProfileName);
       })
       .catch(showRuntimeError)
@@ -1732,7 +1741,7 @@
     if (message?.type === 'GET_REMAPAD_STATUS') { respond({ active: isSiteActive() }); return false; }
     if (message?.type !== 'REMAPAD_RUNTIME_STATUS') return;
     if (!message.active) deactivatePage();
-    else init(true);
+    else init();
   });
   window.addEventListener('blur', () => { if (settings.navigationMode) resetModeInput(); });
   window.addEventListener('focus', maybeOfferMappingMigration);

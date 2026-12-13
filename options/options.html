@@ -1041,11 +1041,11 @@
                     <span class="global-tag">Global Setting</span>
                   </div>
                   <label class="switch">
-                    <input type="checkbox" id="mute-activation-toggle">
+                    <input type="checkbox" id="mute-activation-toggle" aria-label="Play probe sound on activation">
                     <span class="switch-track"></span>
                   </label>
                 </div>
-                <p class="nav-hint">Play a sound chime when Remapad probes autoplay permissions on page load. (Global Setting: applies across all websites). Toggle ON to play sound (unmuted); toggle OFF to mute.</p>
+                <p class="nav-hint">Play a chime when Remapad loads on an active site. Sound is off by default. You can preview a sound while muted. Autoplay warnings appear separately.</p>
                 <div class="nav-control-group" style="margin-top: 14px; display: flex; gap: 16px; align-items: flex-start;">
                   <div class="nav-control" style="flex: 1;">
                     <label class="nav-field-label" for="notification-sound-select">Sound Preset</label>
@@ -1260,6 +1260,7 @@
 <script src="modules/config-modal.js"></script>
 <script src="modules/navigation-settings.js"></script>
 <script src="modules/keyboard-settings.js"></script>
+<script src="modules/notification-settings.js"></script>
 <script src="modules/collection-settings.js"></script>
 <script src="modules/virtual-cursor.js"></script>
 <script src="modules/mapping-editor.js"></script>

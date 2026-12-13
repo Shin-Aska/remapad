@@ -451,7 +451,7 @@ test('partial release/repress after firing or cancellation never resumes a chord
 });
 
 test('content input gate blocks actions and stick continuation while swap or neutral is pending', () => {
-  const source = fs.readFileSync(path.join(root, 'content/content_script.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'content/content_script.js'), 'utf8').replaceAll('\r\n', '\n');
   const start = source.indexOf('    if (settings.navigationMode) {\n      // Gate before sampling');
   const end = source.indexOf('    // Tutorial is modal:', start);
   assert.ok(start > 0 && end > start);
@@ -547,6 +547,7 @@ test('SettingsStore applies the authoritative broker profile and profile set aft
   const oldSet = n.createProfileSet({0:'old'}), currentSet = n.createProfileSet({0:'new'});
   currentSet.profiles[0].name = 'Latest';
   const context = vm.createContext({ structuredClone, RemapadNavigationMode:n });
+  vm.runInContext(fs.readFileSync(path.join(root,'content/modules/utils.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(root,'content/modules/settings-store.js'),'utf8'),context);
   const store = context.RemapadCS.SettingsStore.create({ hostname:'example.com',constants:{ DEFAULT_PROFILE:{0:'click'}, DEFAULT_NAV_SETTINGS:{},WEBSITE_MAPPINGS_DEFAULT:{},SITE_COLLECTIONS_DEFAULT:{} },api:{ storage:{local:{get:async()=>({navigationModeWebsiteMappings:{'example.com':oldSet}})}},runtime:{sendMessage:async message=>message.type==='GET_NAVIGATION_STATUS'?{active:true,navigationMode:true}:{success:true,profileId:1,profile:currentSet.profiles[0],profileSet:currentSet}} } });
   await store.load();
@@ -884,7 +885,7 @@ for (const navigationModeEnabled of [false, true]) {
 
 test('an explicitly excluded site cannot use mapped fallback while the broker is offline', async () => {
   const context = vm.createContext({ URL, structuredClone });
-  for (const file of ['shared/site-exclusions.js', 'content/modules/settings-store.js']) {
+  for (const file of ['shared/site-exclusions.js', 'content/modules/utils.js', 'content/modules/settings-store.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
   }
   let offeredStatus = false;

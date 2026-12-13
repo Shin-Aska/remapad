@@ -21,17 +21,6 @@
   }
 
   function renderAll() {
-    if (dom.muteActivationToggle) {
-      dom.muteActivationToggle.checked = !state.getSettings().muteActivation;
-    }
-    if (dom.notificationSoundSelect) {
-      dom.notificationSoundSelect.value = state.getSettings().notificationSound || 'access_point';
-    }
-    if (dom.notificationVolumeSlider) {
-      const vol = state.getSettings().notificationVolume !== undefined ? state.getSettings().notificationVolume : 50;
-      dom.notificationVolumeSlider.value = vol;
-      if (dom.notificationVolumeVal) dom.notificationVolumeVal.textContent = vol + '%';
-    }
     navigationMode.render();
     mappingEditor.renderEditorSiteSelect();
     mappingEditor.renderWebsiteMappings();
@@ -89,15 +78,6 @@
 
   async function saveSettings() {
     if (navigationMode.isPermissionPending()) { showToast("Finish the browser permission prompt before saving."); return false; }
-    if (dom.muteActivationToggle) {
-      state.getSettings().muteActivation = !dom.muteActivationToggle.checked;
-    }
-    if (dom.notificationSoundSelect) {
-      state.getSettings().notificationSound = dom.notificationSoundSelect.value;
-    }
-    if (dom.notificationVolumeSlider) {
-      state.getSettings().notificationVolume = parseInt(dom.notificationVolumeSlider.value, 10);
-    }
     const result = await state.save();
     if (result.ok) { const modeResult = await navigationMode.save(); if (!modeResult.ok) { showToast(modeResult.error.message); return false; } }
     if (result.ok) {
@@ -172,6 +152,7 @@
   modal.bind();
   gamepad.bind();
   keyboardSettings.bind();
+  Options.NotificationSettings.bind({ api, dom, showToast });
   if (reportIssues) reportIssues.bind();
   collectionSettings.bind({
     addButton: dom.collectionAddSiteBtn,

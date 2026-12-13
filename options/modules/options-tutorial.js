@@ -146,6 +146,7 @@
     let popover = null;
     let restoreFocus = null;
     let showPromise = null;
+    let progressRevision = 0;
     let closePromise = null;
     let resetControls = null;
 
@@ -236,6 +237,7 @@
       activeStep = Math.max(0, Math.min(STEPS.length - 1, index));
       const step = STEPS[activeStep];
       await activatePanel(step.panel);
+      if (!overlay) return;
       const target = getTarget(step);
       if (!target) {
         if (activeStep < STEPS.length - 1) return showStep(activeStep + 1);
@@ -245,6 +247,7 @@
       target.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
       renderPopover(step);
       await nextFrame();
+      if (!popover) return;
       positionTutorial(target);
       popover.querySelector('[data-options-tutorial-next]')?.focus({ preventScroll: true });
     }
@@ -258,6 +261,7 @@
         await refreshResetSwitches();
       } catch (error) {
         console.warn('[Remapad Options] Unable to save tutorial completion:', error);
+        showToast('Could not save tutorial progress. The tour may appear again.');
       }
     }
 
@@ -338,11 +342,12 @@
 
     async function show({ force = false } = {}) {
       if (overlay || showPromise) return;
+      const revision = progressRevision;
       showPromise = (async () => {
         try {
           if (!force) {
             const data = await api.storage.local.get([STORAGE_KEY]);
-            if (data[STORAGE_KEY] === TUTORIAL_VERSION) return;
+            if (revision !== progressRevision || data[STORAGE_KEY] >= TUTORIAL_VERSION) return;
           }
           restoreFocus = document.activeElement;
           overlay = document.createElement('div');
@@ -402,11 +407,11 @@
           : {};
         if (resetControls.resetWebsiteTutorialToggle) {
           resetControls.resetWebsiteTutorialToggle.checked =
-            data[WEBSITE_TUTORIAL_STORAGE_KEY] === WEBSITE_TUTORIAL_VERSION ||
-            Object.values(legacyVersions).some(version => version === WEBSITE_TUTORIAL_VERSION);
+            data[WEBSITE_TUTORIAL_STORAGE_KEY] >= WEBSITE_TUTORIAL_VERSION ||
+            Object.values(legacyVersions).some(version => version >= WEBSITE_TUTORIAL_VERSION);
         }
         if (resetControls.resetOptionsTutorialToggle) {
-          resetControls.resetOptionsTutorialToggle.checked = data[STORAGE_KEY] === TUTORIAL_VERSION;
+          resetControls.resetOptionsTutorialToggle.checked = data[STORAGE_KEY] >= TUTORIAL_VERSION;
         }
       } catch (error) {
         console.warn('[Remapad Options] Unable to read tutorial status:', error);
@@ -437,6 +442,10 @@
       if (!changes[WEBSITE_TUTORIAL_STORAGE_KEY] &&
           !changes[LEGACY_WEBSITE_TUTORIAL_STORAGE_KEY] &&
           !changes[STORAGE_KEY] && !changes[OUTCOME_STORAGE_KEY]) return;
+      if (changes[STORAGE_KEY]?.newValue >= TUTORIAL_VERSION) {
+        ++progressRevision;
+        close({ remember: false });
+      }
       refreshResetSwitches();
     }
 

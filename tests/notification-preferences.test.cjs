@@ -1,0 +1,312 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+function load(files, globals = {}) {
+  const context = vm.createContext({ structuredClone, btoa, ...globals });
+  context.window = context;
+  for (const file of ['content/modules/utils.js', ...files]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context, { filename: file });
+  }
+  return context;
+}
+
+function controls() {
+  return {
+    muteActivationToggle: new EventTarget(),
+    notificationSoundSelect: new EventTarget(),
+    notificationVolumeSlider: new EventTarget(),
+    notificationVolumeVal: {},
+    testSoundBtn: new EventTarget()
+  };
+}
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('quick on/off saves both edits and other Settings tabs follow the stored choices', async () => {
+  const context = load(['options/modules/notification-settings.js'], { RemapadOptions: {} });
+  const data = { muteActivation: true, notificationSound: 'coin', notificationVolume: 31 };
+  const writes = [];
+  const listeners = [];
+  const api = { storage: {
+    onChanged: { addListener: listener => listeners.push(listener) },
+    local: {
+      get: async () => ({ ...data }),
+      async set(patch) {
+        writes.push({ ...patch });
+        await flush();
+        Object.assign(data, patch);
+        const changes = Object.fromEntries(Object.entries(patch).map(([key, newValue]) => [key, { newValue }]));
+        for (const listener of listeners) listener(changes, 'local');
+      }
+    }
+  } };
+  const first = controls();
+  const second = controls();
+  for (const dom of [first, second]) {
+    await context.RemapadOptions.NotificationSettings.bind({ api, dom, showToast: assert.fail });
+  }
+  first.muteActivationToggle.checked = true;
+  first.muteActivationToggle.dispatchEvent(new Event('change'));
+  first.muteActivationToggle.checked = false;
+  first.muteActivationToggle.dispatchEvent(new Event('change'));
+  await flush();
+  assert.deepEqual(writes, [{ muteActivation: false }, { muteActivation: true }]);
+  assert.equal(data.muteActivation, true);
+  assert.equal(second.muteActivationToggle.checked, false);
+
+  await api.storage.local.set({ muteActivation: false, notificationSound: 'pop', notificationVolume: 0 });
+  await flush();
+  for (const dom of [first, second]) {
+    assert.equal(dom.muteActivationToggle.checked, true);
+    assert.equal(dom.notificationSoundSelect.value, 'pop');
+    assert.equal(dom.notificationVolumeVal.textContent, '0%');
+  }
+});
+
+test('muted edits stay quiet, explicit Preview works, and rejected writes restore the saved value', async () => {
+  const context = load(['options/modules/notification-settings.js'], { RemapadOptions: {} });
+  const previews = [];
+  const messages = [];
+  context.RemapadCS.Utils.playNotificationSound = async (preset, options) => previews.push([preset, options.volume]);
+  const data = {};
+  const api = { storage: {
+    onChanged: { addListener() {} },
+    local: {
+      get: async () => data,
+      async set(patch) {
+        if ('muteActivation' in patch) throw new Error('Storage unavailable');
+        Object.assign(data, patch);
+      }
+    }
+  } };
+  const dom = controls();
+  await context.RemapadOptions.NotificationSettings.bind({ api, dom, showToast: message => messages.push(message) });
+  assert.equal(dom.muteActivationToggle.checked, false);
+  dom.notificationSoundSelect.value = 'chime';
+  dom.notificationSoundSelect.dispatchEvent(new Event('change'));
+  dom.notificationVolumeSlider.value = '27';
+  dom.notificationVolumeSlider.dispatchEvent(new Event('change'));
+  assert.deepEqual(data, { notificationSound: 'chime', notificationVolume: 27 });
+  assert.deepEqual(previews, []);
+  dom.testSoundBtn.dispatchEvent(new Event('click'));
+  assert.deepEqual(previews, [['chime', 0.27]]);
+  dom.muteActivationToggle.checked = true;
+  dom.muteActivationToggle.dispatchEvent(new Event('change'));
+  await flush();
+  assert.equal(dom.muteActivationToggle.checked, false);
+  assert.match(messages[0], /Storage unavailable/);
+});
+
+test('fresh and cleared content settings are muted, preserving stored opt-in and zero volume', async () => {
+  const context = load(['shared/navigation-mode.js', 'content/modules/settings-store.js']);
+  let data = {};
+  const store = context.RemapadCS.SettingsStore.create({
+    constants: { DEFAULT_NAV_SETTINGS: {} },
+    hostname: 'test.example',
+    api: {
+      storage: { local: { get: async () => data } },
+      runtime: { sendMessage: async () => ({ active: true }) }
+    }
+  });
+  await store.load();
+  const settings = store.getSettings();
+  assert.equal(settings.muteActivation, true);
+  data = { muteActivation: false, notificationSound: 'protocol', notificationVolume: 0 };
+  await store.load();
+  assert.equal(settings.muteActivation, false);
+  assert.equal(settings.notificationSound, 'protocol');
+  assert.equal(settings.notificationVolume, 0);
+  data = {};
+  await store.load();
+  assert.equal(settings.muteActivation, true);
+  assert.equal(settings.notificationSound, 'access_point');
+  assert.equal(settings.notificationVolume, 50);
+});
+
+function probe(settings, getSources) {
+  const media = [];
+  const document = {
+    createElement(type) {
+      return {
+        type, setAttribute() {}, addEventListener() {}, appendChild() {},
+        async play() { media.push(this); }
+      };
+    }
+  };
+  const context = load(['content/modules/autoplay-service.js'], { document, navigator: {}, setTimeout() {} });
+  const service = context.RemapadCS.AutoplayService.create({
+    utils: { ...context.RemapadCS.Utils, getNotificationAudioSources: getSources },
+    getSettings: () => settings
+  });
+  return { service, media };
+}
+
+test('default, muted and zero-volume probes only play silent PCM once per document', async () => {
+  for (const settings of [{}, { muteActivation: true }, { muteActivation: false, notificationVolume: 0 }]) {
+    const { service, media } = probe(settings, assert.fail);
+    await Promise.all([service.checkAutoplayPolicy(), service.checkAutoplayPolicy()]);
+    assert.deepEqual(media.map(el => el.type), ['audio', 'video']);
+    for (const el of media) {
+      assert.equal(el.muted, true);
+      assert.equal(el.volume, 0);
+      const pcm = Buffer.from(el.src.split(',')[1], 'base64').subarray(44);
+      assert.ok(pcm.length > 0 && pcm.every(byte => byte === 0));
+    }
+  }
+});
+
+test('a mute during source loading or playback silences an opted-in chime', async () => {
+  for (const duringLoad of [true, false]) {
+    const settings = { muteActivation: false, notificationVolume: 23, notificationSound: 'protocol' };
+    const { service, media } = probe(settings, async preset => {
+      assert.equal(preset, 'protocol');
+      return ['sound.ogg'];
+    });
+    const loading = service.checkAutoplayPolicy();
+    if (duringLoad) service.silenceActivation();
+    await loading;
+    const audio = media[0];
+    if (!duringLoad) {
+      assert.equal(audio.muted, false);
+      assert.equal(audio.volume, 0.23);
+      service.silenceActivation();
+    }
+    assert.equal(audio.muted, true);
+    assert.equal(audio.volume, 0);
+  }
+});
+
+function tutorialFixture() {
+  const elements = new Map();
+  function element() {
+    return {
+      style: {}, dataset: {}, classList: { contains: () => true },
+      setAttribute() {}, append() {}, appendChild() {}, replaceChildren() {}, remove() {},
+      addEventListener() {}, removeEventListener() {}, scrollIntoView() {}, focus() {},
+      getBoundingClientRect: () => ({ top: 1, left: 1, width: 10, height: 10 }),
+      querySelector(selector) {
+        if (!elements.has(selector)) elements.set(selector, element());
+        return elements.get(selector);
+      }
+    };
+  }
+  const document = { ...element(), createElement: element, getElementById: () => null, body: element() };
+  const context = load(['content/modules/tutorial-controller.js', 'options/modules/options-tutorial.js'], {
+    document, setTimeout, clearTimeout, requestAnimationFrame: fn => fn(),
+    addEventListener() {}, removeEventListener() {}, RemapadDOM: { replaceStaticChildren() {} }
+  });
+  const data = {};
+  const writes = [];
+  const listeners = [];
+  const api = { storage: {
+    local: {
+      get: async () => ({ ...data }),
+      set: async patch => writes.push({ ...patch })
+    },
+    onChanged: { addListener: listener => listeners.push(listener) }
+  } };
+  const settings = context.RemapadCS.Utils.notificationSettings();
+  const site = context.RemapadCS.TutorialController.create({
+    api, constants: { GLYPHS: { xbox: {} } }, utils: context.RemapadCS.Utils,
+    overlayStyles: { inject() {} },
+    callbacks: {
+      getIconStyle: () => 'xbox', getActiveProfile: () => ({}),
+      getSettings: () => settings, isSiteActive: () => true
+    }
+  });
+  const options = context.RemapadOptions.OptionsTutorial.create({ api, showToast: assert.fail });
+  options.bindResetControls({});
+  function change(patch) {
+    Object.assign(data, patch);
+    const changes = Object.fromEntries(Object.entries(patch).map(([key, newValue]) => [key, { newValue }]));
+    site.onStorageChanged(changes);
+    for (const listener of listeners) listener(changes, 'local');
+  }
+  return { site, options, change, data, writes, document };
+}
+
+test('other tabs update the open sound step and dismiss only the tour that just finished', async () => {
+  const { site, options, change, writes, document } = tutorialFixture();
+  await Promise.all([site.showIfNeeded(), options.showIfNeeded()]);
+  assert.ok(site.isVisible() && options.isVisible());
+  change({ muteActivation: false, notificationSound: 'pop', notificationVolume: 23 });
+  assert.equal(document.querySelector('[data-remapad-activation-sound]').value, 'pop');
+  assert.equal(document.querySelector('[data-remapad-activation-volume-output]').textContent, '23%');
+  change({ muteActivation: true });
+  assert.equal(document.querySelector('[data-remapad-activation-sound]').value, '__muted__');
+  assert.equal(document.querySelector('[data-remapad-activation-preview]').disabled, true);
+  change({ siteTutorialVersion: 3, siteTutorialOutcome: 'completed' });
+  assert.equal(site.isVisible(), false);
+  assert.equal(options.isVisible(), true);
+  change({ optionsTutorialVersion: 1, optionsTutorialOutcome: 'skipped' });
+  assert.equal(options.isVisible(), false);
+  assert.deepEqual(writes, []);
+});
+
+test('a stale startup read cannot reopen either tour after another tab skips it', async () => {
+  const { site, options, change } = tutorialFixture();
+  const loading = Promise.all([site.showIfNeeded(), options.showIfNeeded()]);
+  change({ siteTutorialVersion: 3, optionsTutorialVersion: 1 });
+  await loading;
+  assert.equal(site.isVisible(), false);
+  assert.equal(options.isVisible(), false);
+});
+
+test('an old site tutorial is eligible once and current or newer legacy markers suppress it', async () => {
+  const { site, data, writes } = tutorialFixture();
+  for (const version of [3, 4, 2]) {
+    data.siteTutorialVersions = { 'other.example': version };
+    await site.showIfNeeded();
+    assert.equal(site.isVisible(), version === 2);
+  }
+  await site.close();
+  assert.deepEqual(writes, [{ siteTutorialVersion: 3, siteTutorialOutcome: 'skipped' }]);
+});
+
+test('a superseded startup probes once and waits for the tutorial before showing a blocked-policy warning', async () => {
+  for (const onboarding of [true, false]) {
+    let storageChanged;
+    let finishCheck;
+    let visible = false;
+    let probes = 0;
+    let warnings = 0;
+    const tutorialCheck = new Promise(resolve => { finishCheck = resolve; });
+    const tutorial = {
+      showIfNeeded: () => tutorialCheck, isVisible: () => visible, onStorageChanged() {}
+    };
+    const autoplay = {
+      async checkAutoplayPolicy() { probes++; return { mediaelement: 'disallowed' }; },
+      isWarningShown: () => warnings > 0, formatAutoplayWarning() {},
+      showAutoplayWarning() { warnings++; }
+    };
+    const controller = { create: () => ({ update() {} }) };
+    load(['shared/navigation-mode.js', 'shared/site-exclusions.js', 'content/modules/settings-store.js', 'content/content_script.js'], {
+      RemapadCS: {
+        Constants: { DEFAULT_NAV_SETTINGS: {} },
+        OverlayStyles: controller, HudController: controller, NavigationController: controller, CursorController: controller,
+        TutorialController: { create: () => tutorial }, AutoplayService: { create: () => autoplay }
+      },
+      chrome: {
+        storage: { local: { get: async () => ({}) }, onChanged: { addListener(fn) { storageChanged = fn; } } },
+        runtime: { onMessage: { addListener() {} }, sendMessage: async () => ({ active: true }) }
+      },
+      location: new URL('https://test.example/'), URL, navigator: {}, addEventListener() {},
+      document: { hidden: true, documentElement: { setAttribute() {} }, addEventListener() {}, dispatchEvent() {} },
+      CustomEvent: class {}, setInterval() {}
+    });
+    storageChanged({ iconStyle: { newValue: 'auto' } }, 'local');
+    await flush();
+    assert.equal(probes, 1);
+    assert.equal(warnings, 0);
+    visible = onboarding;
+    finishCheck();
+    await flush();
+    storageChanged({ iconStyle: { newValue: 'xbox' } }, 'local');
+    await flush();
+    assert.equal(probes, 1);
+    assert.equal(warnings, onboarding ? 0 : 1);
+  }
+});

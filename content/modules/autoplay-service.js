@@ -14,6 +14,7 @@
     const { createWavProbeDataUrl, getNotificationAudioSources } = utils;
 
     let autoplayCheckPromise = null;
+    let activationAudio = null;
     let autoplayStatus = { supported: false, mediaelement: 'unknown', audiocontext: 'unknown', audio: 'unknown', video: 'unknown', timestamp: 0 };
     let autoplayWarningShown = false;
 
@@ -66,34 +67,39 @@
       }
     }
 
+    function silenceActivation() {
+      if (!activationAudio) return;
+      activationAudio.muted = true;
+      activationAudio.volume = 0;
+    }
+
     async function probeAudioAutoplay() {
       const currentSettings = getSettings();
-      const isMuted = !!currentSettings.muteActivation;
+      const audio = document.createElement('audio');
+      activationAudio = audio;
+      audio.muted = currentSettings.muteActivation !== false || currentSettings.notificationVolume === 0;
       const soundPreset = currentSettings.notificationSound || 'access_point';
-      const sources = isMuted
-        ? [createWavProbeDataUrl(true, 'probe')]
+      const sources = audio.muted
+        ? []
         : (typeof getNotificationAudioSources === 'function')
           ? await getNotificationAudioSources(soundPreset, false)
           : [createWavProbeDataUrl(false, soundPreset)];
 
       return new Promise(resolve => {
         try {
-          const audio = document.createElement('audio');
-
-          if (isMuted) {
-            audio.muted = true;
-            audio.volume = 0;
-            audio.src = sources[0];
+          // A mute can arrive while a packaged sound is loading from the worker.
+          const latest = getSettings();
+          if (audio.muted || latest.muteActivation !== false || latest.notificationVolume === 0) {
+            silenceActivation();
+            audio.src = createWavProbeDataUrl(true, 'probe');
           } else {
-            audio.muted = false;
-            const volSetting = currentSettings.notificationVolume;
-            const targetVolume = (typeof volSetting === 'number' ? volSetting : 50) / 100;
-            audio.volume = targetVolume;
+            audio.volume = (latest.notificationVolume ?? 50) / 100;
             attachAudioSources(audio, sources);
           }
 
           let settled = false;
           const cleanup = () => {
+            activationAudio = null;
             try { audio.pause(); } catch (_) {}
             try { audio.remove(); } catch (_) {}
           };
@@ -240,6 +246,7 @@
     function isWarningShown() { return autoplayWarningShown; }
 
     return {
+      silenceActivation,
       checkAutoplayPolicy,
       checkAutoplayAndWarn,
       showAutoplayWarning,
